@@ -1,0 +1,26 @@
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Tauri / Rust
+src-tauri/target/
+src-tauri/persistence-core/target/
+src-tauri/gen/
+src-tauri/.cargo/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Application data / temporary profile files
+*.hkc
+*.hkc-journal
+*.hkc-wal
+*.hkc-shm
+
+# Test output
+coverage/

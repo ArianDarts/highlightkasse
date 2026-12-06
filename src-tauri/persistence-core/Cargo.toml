@@ -1,0 +1,11 @@
+[package]
+name = "highlightkasse-persistence"
+version = "1.0.0"
+description = "SQLite-Persistenz und portable .hkc-Profile für die Highlightkasse"
+edition = "2021"
+rust-version = "1.77.2"
+publish = false
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }

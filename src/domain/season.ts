@@ -1,0 +1,638 @@
+import { DomainError } from "./errors";
+import {
+  createGameDay as createGameDayRecord,
+  deleteGameDayCascade,
+  nextGameDayPosition,
+  reorderGameDays as reorderGameDaysRecord,
+  updateDoubleBillingMode as updateDoubleBillingModeRecord,
+  updateGameDayDetails,
+  type UpdateGameDayInput
+} from "./gameDays";
+import {
+  createDoubleShortleg as createDoubleShortlegRecord,
+  createSingleHighlight as createSingleHighlightRecord,
+  updateHighlightThrowers,
+  updateHighlightValue as updateHighlightValueRecord,
+  type DoubleShortlegInput,
+  type SingleHighlightInput
+} from "./highlights";
+import {
+  applyArchiveToSnapshots,
+  archiveMember as archiveMemberRecord,
+  buildGameDaySnapshot,
+  createMember as createMemberRecord,
+  getMemberOrThrow,
+  reactivateMember as reactivateMemberRecord,
+  renameMember as renameMemberRecord,
+  updateMemberDetails,
+  type MemberDetailsPatch
+} from "./members";
+import {
+  applyRuleDeletion,
+  createPriceRule as createPriceRuleRecord,
+  recalculateHighlights,
+  updatePriceRule as updatePriceRuleRecord,
+  validatePriceRuleInput,
+  type PriceRuleInput,
+  type PriceRulePatch,
+  type RuleDeletionStrategy
+} from "./priceRules";
+import type {
+  DoubleBillingMode,
+  GameDay,
+  HighlightEvent,
+  PriceRule,
+  Season,
+  TeamProfile,
+  VenueType
+} from "./types";
+
+export function nextId(items: readonly { id: number }[]): number {
+  return items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+}
+
+function assertUniqueId(
+  items: readonly { id: number }[],
+  id: number,
+  label: string
+): void {
+  if (items.some((item) => item.id === id)) {
+    throw new DomainError(
+      "INVALID_INPUT",
+      `${label} mit der ID ${id} existiert bereits.`,
+      { id }
+    );
+  }
+}
+
+export interface CreateTeamProfileInput {
+  id?: number;
+  profileName: string;
+  seasonLabel?: string | null;
+  defaultDoubleBillingMode?: DoubleBillingMode;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export function createTeamProfile(
+  input: CreateTeamProfileInput,
+  now = new Date().toISOString()
+): TeamProfile {
+  const profileName = input.profileName.trim();
+  if (profileName.length === 0) {
+    throw new DomainError("INVALID_INPUT", "Der Profilname ist Pflicht.");
+  }
+
+  return {
+    id: input.id ?? 1,
+    profileName,
+    seasonLabel: input.seasonLabel ?? null,
+    currency: "EUR",
+    defaultDoubleBillingMode: input.defaultDoubleBillingMode ?? "exempt_both",
+    createdAt: input.createdAt ?? now,
+    updatedAt: input.updatedAt ?? now
+  };
+}
+
+export function createSeason(profile: TeamProfile): Season {
+  return {
+    profile,
+    members: [],
+    gameDays: [],
+    gameDayMembers: [],
+    priceRules: [],
+    highlights: []
+  };
+}
+
+export interface AddMemberInput {
+  id?: number;
+  displayName: string;
+  createdAt?: string;
+  notes?: string | null;
+}
+
+export function addMember(season: Season, input: AddMemberInput): Season {
+  const id = input.id ?? nextId(season.members);
+  assertUniqueId(season.members, id, "Ein Mitglied");
+  const member = createMemberRecord({
+    id,
+    displayName: input.displayName,
+    createdAt: input.createdAt,
+    notes: input.notes
+  });
+
+  return { ...season, members: [...season.members, member] };
+}
+
+export function renameMember(
+  season: Season,
+  memberId: number,
+  displayName: string
+): Season {
+  const member = getMemberOrThrow(season.members, memberId);
+  const renamed = renameMemberRecord(member, displayName);
+
+  return {
+    ...season,
+    members: season.members.map((candidate) =>
+      candidate.id === memberId ? renamed : candidate
+    )
+  };
+}
+
+/**
+ * Ändert Name und/oder Notiz eines Mitglieds. Die Historie bereits
+ * angelegter Spieltage bleibt unverändert.
+ */
+export function updateMember(
+  season: Season,
+  memberId: number,
+  patch: MemberDetailsPatch
+): Season {
+  const member = getMemberOrThrow(season.members, memberId);
+  const updated = updateMemberDetails(member, patch);
+
+  return {
+    ...season,
+    members: season.members.map((candidate) =>
+      candidate.id === memberId ? updated : candidate
+    )
+  };
+}
+
+/**
+ * Archiviert ein Mitglied. Option A setzt die Beitragspflicht für alle
+ * bestehenden Spieltage; Option B lässt bestehende Spieltage unverändert.
+ */
+export function archiveMember(
+  season: Season,
+  memberId: number,
+  option: "A" | "B",
+  archivedAt = new Date().toISOString()
+): Season {
+  const member = getMemberOrThrow(season.members, memberId);
+  const archived = archiveMemberRecord(member, option, archivedAt);
+  const snapshots = applyArchiveToSnapshots(
+    season.gameDayMembers,
+    archived,
+    option,
+    season.gameDays.map((gameDay) => gameDay.id),
+    archivedAt
+  );
+
+  return {
+    ...season,
+    members: season.members.map((candidate) =>
+      candidate.id === memberId ? archived : candidate
+    ),
+    gameDayMembers: snapshots
+  };
+}
+
+export function reactivateMember(
+  season: Season,
+  memberId: number,
+  reactivatedAt = new Date().toISOString()
+): Season {
+  const member = getMemberOrThrow(season.members, memberId);
+  const reactivated = reactivateMemberRecord(member, reactivatedAt);
+
+  return {
+    ...season,
+    members: season.members.map((candidate) =>
+      candidate.id === memberId ? reactivated : candidate
+    )
+  };
+}
+
+export interface AddGameDayInput {
+  id?: number;
+  position?: number;
+  name: string;
+  date?: string | null;
+  opponent?: string | null;
+  venueType?: VenueType | null;
+  startTime?: string | null;
+  note?: string | null;
+  doubleBillingMode?: DoubleBillingMode;
+  createdAt?: string;
+}
+
+export function addGameDay(
+  season: Season,
+  input: AddGameDayInput
+): Season {
+  const id = input.id ?? nextId(season.gameDays);
+  assertUniqueId(season.gameDays, id, "Ein Spieltag");
+  const position = input.position ?? nextGameDayPosition(season.gameDays);
+
+  if (season.gameDays.some((gameDay) => gameDay.position === position)) {
+    throw new DomainError(
+      "DUPLICATE_POSITION",
+      `Die Position ${position} ist bereits vergeben.`,
+      { position }
+    );
+  }
+
+  const gameDay = createGameDayRecord({
+    id,
+    position,
+    name: input.name,
+    doubleBillingMode:
+      input.doubleBillingMode ?? season.profile.defaultDoubleBillingMode,
+    date: input.date,
+    opponent: input.opponent,
+    venueType: input.venueType,
+    startTime: input.startTime,
+    note: input.note,
+    createdAt: input.createdAt
+  });
+
+  const snapshots = buildGameDaySnapshot(
+    id,
+    season.members,
+    gameDay.createdAt
+  );
+
+  return {
+    ...season,
+    gameDays: [...season.gameDays, gameDay],
+    gameDayMembers: [...season.gameDayMembers, ...snapshots]
+  };
+}
+
+/**
+ * Ändert die Doppel-Shortleg-Option eines Spieltags und übernimmt sie als
+ * neue Voreinstellung für danach angelegte Spieltage. Beiträge werden immer
+ * aus den aktuellen Daten abgeleitet, daher ist keine gespeicherte
+ * Neuberechnung nötig.
+ */
+export function setGameDayDoubleBillingMode(
+  season: Season,
+  gameDayId: number,
+  mode: DoubleBillingMode
+): Season {
+  const gameDay = getGameDayOrThrow(season, gameDayId);
+  const now = new Date().toISOString();
+  const updated = updateDoubleBillingModeRecord(gameDay, mode, now);
+
+  return {
+    ...season,
+    profile: {
+      ...season.profile,
+      defaultDoubleBillingMode: mode,
+      updatedAt: now
+    },
+    gameDays: season.gameDays.map((candidate) =>
+      candidate.id === gameDayId ? updated : candidate
+    )
+  };
+}
+
+/**
+ * Ändert Name und optionale Angaben eines Spieltags. Die Reihenfolge und die
+ * Doppel-Shortleg-Option bleiben unverändert.
+ */
+export function updateGameDay(
+  season: Season,
+  gameDayId: number,
+  patch: UpdateGameDayInput
+): Season {
+  const gameDay = getGameDayOrThrow(season, gameDayId);
+  const updated = updateGameDayDetails(gameDay, patch);
+
+  return {
+    ...season,
+    gameDays: season.gameDays.map((candidate) =>
+      candidate.id === gameDayId ? updated : candidate
+    )
+  };
+}
+
+/**
+ * Verschiebt einen Spieltag um eine Position nach oben oder unten. Die
+ * Reihenfolge dient nur der Übersicht und beeinflusst keine Berechnung.
+ */
+export function moveGameDay(
+  season: Season,
+  gameDayId: number,
+  direction: -1 | 1
+): Season {
+  const ordered = [...season.gameDays].sort(
+    (a, b) => a.position - b.position
+  );
+  const index = ordered.findIndex((gameDay) => gameDay.id === gameDayId);
+  if (index < 0) {
+    throw new DomainError("NOT_FOUND", "Der Spieltag wurde nicht gefunden.", {
+      gameDayId
+    });
+  }
+
+  const target = index + direction;
+  if (target < 0 || target >= ordered.length) {
+    return season;
+  }
+
+  const reordered = [...ordered];
+  [reordered[index], reordered[target]] = [
+    reordered[target],
+    reordered[index]
+  ];
+
+  return reorderGameDays(
+    season,
+    reordered.map((gameDay) => gameDay.id)
+  );
+}
+
+export function reorderGameDays(
+  season: Season,
+  orderedIds: readonly number[]
+): Season {
+  return {
+    ...season,
+    gameDays: reorderGameDaysRecord(season.gameDays, orderedIds)
+  };
+}
+
+export function deleteGameDay(season: Season, gameDayId: number): Season {
+  const result = deleteGameDayCascade(
+    gameDayId,
+    season.gameDays,
+    season.gameDayMembers,
+    season.highlights
+  );
+
+  return {
+    ...season,
+    gameDays: result.gameDays,
+    gameDayMembers: result.gameDayMembers,
+    highlights: result.highlights
+  };
+}
+
+export interface AddPriceRuleInput extends PriceRuleInput {
+  id?: number;
+}
+
+export function addPriceRule(
+  season: Season,
+  input: AddPriceRuleInput
+): Season {
+  const id = input.id ?? nextId(season.priceRules);
+  assertUniqueId(season.priceRules, id, "Eine Preisregel");
+  const rule = createPriceRuleRecord(
+    id,
+    input,
+    season.priceRules
+  );
+  const priceRules = [...season.priceRules, rule];
+
+  return {
+    ...season,
+    priceRules,
+    highlights: recalculateHighlights(season.highlights, priceRules)
+  };
+}
+
+export function updatePriceRule(
+  season: Season,
+  ruleId: number,
+  patch: PriceRulePatch
+): Season {
+  const rule = getPriceRuleOrThrow(season, ruleId);
+  const updated = updatePriceRuleRecord(rule, patch, season.priceRules);
+  const priceRules = season.priceRules.map((candidate) =>
+    candidate.id === ruleId ? updated : candidate
+  );
+
+  return {
+    ...season,
+    priceRules,
+    highlights: recalculateHighlights(season.highlights, priceRules)
+  };
+}
+
+export function setPriceRuleActive(
+  season: Season,
+  ruleId: number,
+  active: boolean
+): Season {
+  const rule = getPriceRuleOrThrow(season, ruleId);
+  if (active) {
+    validatePriceRuleInput(rule, season.priceRules, ruleId);
+  }
+  const priceRules = season.priceRules.map((candidate) =>
+    candidate.id === ruleId
+      ? { ...candidate, active, updatedAt: new Date().toISOString() }
+      : candidate
+  );
+  return {
+    ...season,
+    priceRules,
+    highlights: recalculateHighlights(season.highlights, priceRules)
+  };
+}
+
+export function deletePriceRule(
+  season: Season,
+  ruleId: number,
+  strategy: RuleDeletionStrategy
+): Season {
+  const result = applyRuleDeletion(
+    season.priceRules,
+    season.highlights,
+    ruleId,
+    strategy
+  );
+
+  return {
+    ...season,
+    priceRules: result.rules,
+    highlights: result.highlights
+  };
+}
+
+export interface AddSingleHighlightInput extends SingleHighlightInput {
+  id?: number;
+}
+
+export function addSingleHighlight(
+  season: Season,
+  input: AddSingleHighlightInput
+): Season {
+  const gameDay = getGameDayOrThrow(season, input.gameDayId);
+  const id = input.id ?? nextId(season.highlights);
+  assertUniqueId(season.highlights, id, "Ein Highlight");
+  const event = createSingleHighlightRecord(
+    id,
+    input,
+    {
+      members: season.members,
+      snapshots: season.gameDayMembers.filter(
+        (snapshot) => snapshot.gameDayId === gameDay.id
+      ),
+      rules: season.priceRules
+    }
+  );
+
+  return { ...season, highlights: [...season.highlights, event] };
+}
+
+export interface AddDoubleShortlegInput extends DoubleShortlegInput {
+  id?: number;
+}
+
+export function addDoubleShortleg(
+  season: Season,
+  input: AddDoubleShortlegInput
+): Season {
+  const gameDay = getGameDayOrThrow(season, input.gameDayId);
+  const id = input.id ?? nextId(season.highlights);
+  assertUniqueId(season.highlights, id, "Ein Highlight");
+  const event = createDoubleShortlegRecord(
+    id,
+    input,
+    {
+      members: season.members,
+      snapshots: season.gameDayMembers.filter(
+        (snapshot) => snapshot.gameDayId === gameDay.id
+      ),
+      rules: season.priceRules
+    }
+  );
+
+  return { ...season, highlights: [...season.highlights, event] };
+}
+
+export function updateHighlightValue(
+  season: Season,
+  eventId: number,
+  numericValue: number
+): Season {
+  const event = getHighlightOrThrow(season, eventId);
+  const updated = updateHighlightValueRecord(
+    event,
+    numericValue,
+    season.priceRules
+  );
+
+  return {
+    ...season,
+    highlights: season.highlights.map((candidate) =>
+      candidate.id === eventId ? updated : candidate
+    )
+  };
+}
+
+export function updateSingleHighlightThrower(
+  season: Season,
+  eventId: number,
+  memberId: number
+): Season {
+  const event = getHighlightOrThrow(season, eventId);
+  if (event.eventType !== "single") {
+    throw new DomainError(
+      "INVALID_INPUT",
+      "Dieses Ereignis ist kein Einzel-Highlight."
+    );
+  }
+  const updated = updateHighlightThrowers(event, [memberId], {
+    members: season.members,
+    snapshots: season.gameDayMembers.filter(
+      (snapshot) => snapshot.gameDayId === event.gameDayId
+    ),
+    rules: season.priceRules
+  });
+
+  return {
+    ...season,
+    highlights: season.highlights.map((candidate) =>
+      candidate.id === eventId ? updated : candidate
+    )
+  };
+}
+
+export function updateDoubleHighlightThrowers(
+  season: Season,
+  eventId: number,
+  memberIds: readonly number[]
+): Season {
+  const event = getHighlightOrThrow(season, eventId);
+  if (event.eventType !== "double") {
+    throw new DomainError(
+      "INVALID_INPUT",
+      "Dieses Ereignis ist kein Doppel-Shortleg."
+    );
+  }
+  const updated = updateHighlightThrowers(event, memberIds, {
+    members: season.members,
+    snapshots: season.gameDayMembers.filter(
+      (snapshot) => snapshot.gameDayId === event.gameDayId
+    ),
+    rules: season.priceRules
+  });
+
+  return {
+    ...season,
+    highlights: season.highlights.map((candidate) =>
+      candidate.id === eventId ? updated : candidate
+    )
+  };
+}
+
+export function deleteHighlight(season: Season, eventId: number): Season {
+  if (!season.highlights.some((highlight) => highlight.id === eventId)) {
+    throw new DomainError(
+      "NOT_FOUND",
+      "Das Highlight wurde nicht gefunden.",
+      { eventId }
+    );
+  }
+  return {
+    ...season,
+    highlights: season.highlights.filter(
+      (highlight) => highlight.id !== eventId
+    )
+  };
+}
+
+function getGameDayOrThrow(season: Season, gameDayId: number): GameDay {
+  const gameDay = season.gameDays.find(
+    (candidate) => candidate.id === gameDayId
+  );
+  if (!gameDay) {
+    throw new DomainError("NOT_FOUND", "Der Spieltag wurde nicht gefunden.", {
+      gameDayId
+    });
+  }
+  return gameDay;
+}
+
+function getHighlightOrThrow(
+  season: Season,
+  eventId: number
+): HighlightEvent {
+  const event = season.highlights.find(
+    (candidate) => candidate.id === eventId
+  );
+  if (!event) {
+    throw new DomainError(
+      "NOT_FOUND",
+      "Das Highlight wurde nicht gefunden.",
+      { eventId }
+    );
+  }
+  return event;
+}
+
+function getPriceRuleOrThrow(season: Season, ruleId: number): PriceRule {
+  const rule = season.priceRules.find((candidate) => candidate.id === ruleId);
+  if (!rule) {
+    throw new DomainError("NOT_FOUND", "Die Preisregel wurde nicht gefunden.", {
+      ruleId
+    });
+  }
+  return rule;
+}

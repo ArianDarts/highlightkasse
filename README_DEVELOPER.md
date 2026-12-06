@@ -1,0 +1,152 @@
+# Highlightkasse – Entwicklerdokumentation
+
+## Technischer Stack
+
+- **Tauri 2** als Desktop-Shell und Paketierung
+- **React 18 + TypeScript** für die Oberfläche
+- **Vite 5** als Entwicklungs-Server und Bundler
+- **SQLite** über `rusqlite` (gebündelt) als portable `.hkc`-Datei
+- **pdfmake 0.3** mit eingebettetem Roboto-VFS für offlinefähige PDFs
+- **Vitest + Testing Library** für Frontend-, Domain- und UI-Tests
+- **Rust-Tests + Clippy + rustfmt** für die Persistenzschicht
+
+Die Anwendung benötigt zur Laufzeit keine Netzwerkverbindung und enthält keine
+Telemetrie. Saison-Daten liegen ausschließlich in der vom Benutzer gewählten
+`.hkc`-Datei.
+
+## Voraussetzungen
+
+### Alle Plattformen
+
+- Node.js 22 (siehe `.nvmrc`)
+- stabiles Rust-Toolchain (siehe `rust-toolchain.toml`), mindestens 1.77.2
+- npm
+
+### Windows 10/11
+
+- Microsoft C++ Build Tools mit „Desktop development with C++“
+- Windows SDK
+- Rust-Toolchain `stable-x86_64-pc-windows-msvc`
+- WebView2 Runtime (für den Build nicht zwingend, für den Lauf nötig)
+
+### Fedora/Linux
+
+Für einen vollständigen Tauri-Build werden zusätzlich benötigt:
+
+```bash
+sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
+  librsvg2-devel openssl-devel
+```
+
+Für Debian/Ubuntu heißen die Pakete unter anderem `libwebkit2gtk-4.1-dev`,
+`libgtk-3-dev`, `libappindicator3-dev`, `librsvg2-dev` und `libssl-dev`.
+
+## Installation und Entwicklung
+
+```bash
+npm ci
+npm run dev        # nur React im Browser, http://localhost:1420
+npm run tauri dev  # vollständige Desktop-Anwendung
+```
+
+## Tests und Prüfungen
+
+```bash
+npm test                              # Vitest, alle Frontend-/Domain-Tests
+npx tsc --noEmit                      # TypeScript-Prüfung
+npm run build                         # TypeScript + Produktions-Bundle
+```
+
+Rust-Persistenzkern:
+
+```bash
+cargo test --manifest-path src-tauri/persistence-core/Cargo.toml
+cargo fmt --manifest-path src-tauri/persistence-core/Cargo.toml -- --check
+cargo clippy --manifest-path src-tauri/persistence-core/Cargo.toml --all-targets -- -D warnings
+```
+
+Ein vollständiger Tauri-Build benötigt die Systembibliotheken der jeweiligen
+Plattform:
+
+```bash
+npm run tauri build
+```
+
+## Projektstruktur
+
+```text
+src/
+  App.tsx                    Startansicht, Profilwechsel, Verlaufsliste
+  application/               Use Cases, Dialogadapter, PDF-Aufbau
+    pdf/report.ts            die vier PDF-Berichte
+    profile.ts               ProfileSession (laden, speichern, löschen)
+    profileWorkflow.ts       native Dialoge und .hkc-Dateinamen
+    recentProfiles.ts        lokale Verlaufsliste (localStorage)
+  domain/                    verbindliche Fachlogik, keine UI-Abhängigkeit
+    billing.ts               zentrale Beitragsberechnung
+    season.ts                Mutations-Fassade
+    overview.ts/statistics.ts Aggregationen
+  persistence/               typisierter Tauri-Gateway
+  ui/                        React-Seiten und Komponenten
+  styles.css                 globale Gestaltung
+src-tauri/
+  src/commands/mod.rs        IPC-Grenze
+  src/persistence/           Anbindung an den Persistenzkern
+  persistence-core/          SQLite, Schema, Profile, Exporte (eigenes Crate)
+  tauri.conf.json            Fenster, Bundle, Windows-Installer
+```
+
+## Architekturregeln
+
+- **Schichtentrennung:** UI → Application → Domain → Persistence.
+- **Keine SQL-Zugriffe in React.** Die Oberfläche nutzt ausschließlich den
+  typisierten Tauri-Gateway; SQL-Strings werden nie aus dem Frontend übergeben.
+- **Geld ist Integer-Cent.** Es werden keine Fließkommazahlen für Geld
+  gespeichert oder berechnet.
+- **Keine Preis-Snapshots.** Preise werden bei jeder Auswertung aus den aktuell
+  zugeordneten Preisregeln abgeleitet. Regeländerungen berechnen alle
+  Highlights neu.
+- **Eine Datei pro Saison.** Es gibt keine zweite versteckte Datenbank. Die
+  Verlaufsliste in `localStorage` enthält nur Pfade und Anzeigenamen.
+- **Transaktionen:** Der vollständige Saisonstand wird in einer SQLite-
+  Transaktion ersetzt; Spieltags- und Regellöschungen laufen transaktional.
+- **PDF:** Layout in `application/pdf`, Aggregation ausschließlich aus der
+  Domain. Die PDF-Bibliothek wird erst beim Export nachgeladen.
+
+## Version anheben
+
+Die Version steht an vier Stellen und muss gemeinsam geändert werden:
+
+1. `package.json` (und `package-lock.json`)
+2. `src-tauri/Cargo.toml`
+3. `src-tauri/persistence-core/Cargo.toml`
+4. `src-tauri/tauri.conf.json`
+
+Die Oberfläche liest die Version aus `package.json` (`src/version.ts`), die
+native Profil-Metadaten aus `CARGO_PKG_VERSION`. Anschließend `cargo check`
+ausführen, damit `Cargo.lock` aktualisiert wird.
+
+## Datenbank und Profile
+
+- Endung: `.hkc`
+- Schema-Version: 1
+- Anwendungs-ID: `de.highlightkasse.hkc`
+- SQLite-Einstellungen: `foreign_keys = ON`, `journal_mode = DELETE`,
+  `synchronous = FULL`
+- Beim Öffnen: Integritätsprüfung, Schema-Prüfung, Migration mit Backup
+- Speichern: vollständiger Saisonstand in einer Transaktion
+- Neue Profile werden zunächst in eine temporäre Datei geschrieben und erst
+  danach an den Zielpfad verschoben.
+
+## Tests mit realistischen Daten
+
+- `src/domain/__tests__/fixtures.ts` enthält die Saison-Standarddaten.
+- `src/application/__tests__/pdfExport.test.ts` prüft alle vier PDF-Arten,
+  Umlaute, Eurozeichen, Seitenumbrüche und unvollständige Summen mit PDF.js.
+- `src-tauri/persistence-core/tests/profile_integration.rs` prüft Anlegen,
+  Speichern, Schließen, erneutes Öffnen, Isolation und Kaskaden.
+
+## Bekannte Einschränkungen
+
+Siehe `KNOWN_LIMITATIONS.md`. Der Windows-Build und Windows-Laufzeittest müssen
+auf einem Windows-System erfolgen; siehe `BUILD_WINDOWS.md`.

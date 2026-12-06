@@ -1,0 +1,603 @@
+import { useRef, useState } from "react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import {
+  addDoubleShortleg,
+  addGameDay,
+  addMember,
+  addPriceRule,
+  addSingleHighlight,
+  archiveMember,
+  createSeason,
+  createTeamProfile,
+  deleteGameDay as deleteGameDayDomain,
+  type Season
+} from "../../domain";
+import { GameDaysPage } from "./GameDaysPage";
+
+function baseSeason(
+  memberNames: readonly string[] = ["Alice", "Bob", "Carla"]
+): Season {
+  let season = createSeason(
+    createTeamProfile({
+      profileName: "Testmannschaft",
+      seasonLabel: "2026/27"
+    })
+  );
+  memberNames.forEach((name, index) => {
+    season = addMember(season, { id: index + 1, displayName: name });
+  });
+  season = addGameDay(season, { id: 1, name: "Spieltag 1" });
+  season = addPriceRule(season, {
+    id: 1,
+    category: "shortleg",
+    rangeMin: 15,
+    rangeMax: 17,
+    pricePerPayerCents: 50
+  });
+  season = addPriceRule(season, {
+    id: 2,
+    category: "shortleg",
+    rangeMin: 18,
+    rangeMax: 20,
+    pricePerPayerCents: 100
+  });
+  return season;
+}
+
+function Harness({ initial }: { initial: Season }) {
+  const seasonRef = useRef(initial);
+  const [season, setSeason] = useState(initial);
+
+  const applyUpdate = async (mutator: (current: Season) => Season) => {
+    const next = mutator(seasonRef.current);
+    seasonRef.current = next;
+    setSeason(next);
+    return next;
+  };
+
+  const deleteGameDay = async (gameDayId: number) => {
+    const next = deleteGameDayDomain(seasonRef.current, gameDayId);
+    seasonRef.current = next;
+    setSeason(next);
+    return next;
+  };
+
+  return (
+    <GameDaysPage
+      season={season}
+      applyUpdate={applyUpdate}
+      deleteGameDay={deleteGameDay}
+    />
+  );
+}
+
+async function openGameDay(
+  user: ReturnType<typeof userEvent.setup>,
+  name = "Spieltag 1"
+) {
+  const row = screen.getByText(name).closest("tr");
+  expect(row).not.toBeNull();
+  await user.click(within(row as HTMLElement).getByRole("button", { name: "Öffnen" }));
+}
+
+function eventsPanel(): HTMLElement {
+  const heading = screen.getByRole("heading", { name: "Erfasste Highlights" });
+  const section = heading.closest("section");
+  if (!section) {
+    throw new Error("Ereignisbereich nicht gefunden.");
+  }
+  return section as HTMLElement;
+}
+
+describe("Spieltage-Seite", () => {
+  it("legt einen Spieltag an und zeigt anschließend die Detailansicht", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason([])} />);
+
+    await user.click(
+      screen.getAllByRole("button", { name: "Spieltag erstellen" })[0]
+    );
+    const dialog = screen.getByRole("dialog", { name: "Spieltag erstellen" });
+
+    await user.type(within(dialog).getByLabelText(/Name/), "Derby");
+    await user.type(
+      within(dialog).getByLabelText(/Gegner/),
+      "DC Musterstadt"
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Spielort/),
+      "home"
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Spieltag erstellen" })
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Derby" })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/DC Musterstadt/)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "← Zur Spieltagsübersicht" })
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Spieltage" })).toBeInTheDocument();
+    expect(screen.getByText("Derby")).toBeInTheDocument();
+  });
+
+  it("öffnet mit einer Startvorgabe direkt die Spieltagsdetailansicht", () => {
+    render(
+      <GameDaysPage
+        season={baseSeason()}
+        applyUpdate={async (mutator) => mutator(baseSeason())}
+        deleteGameDay={async () => baseSeason()}
+        initialGameDayId={1}
+      />
+    );
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Spieltag 1" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "← Zur Spieltagsübersicht" })
+    ).toBeInTheDocument();
+  });
+
+  it("bearbeitet Name und optionale Angaben eines Spieltags", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Spieltag bearbeiten" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Spieltag bearbeiten"
+    });
+
+    const nameInput = within(dialog).getByLabelText(/Name/);
+    await user.clear(nameInput);
+    await user.type(nameInput, "Derby");
+    await user.type(within(dialog).getByLabelText(/Gegner/), "Gegner X");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Änderungen speichern" })
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Derby" })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Gegner X/)).toBeInTheDocument();
+  });
+
+  it("löscht einen Spieltag mit Highlights erst nach Bestätigung", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addSingleHighlight(season, {
+      gameDayId: 1,
+      category: "shortleg",
+      numericValue: 17,
+      throwerMemberId: 1
+    });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(screen.getByRole("button", { name: "Spieltag löschen" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Spieltag löschen: Spieltag 1"
+    });
+
+    const confirm = within(dialog).getByRole("button", {
+      name: "Endgültig löschen"
+    });
+    expect(confirm).toBeDisabled();
+
+    await user.click(
+      within(dialog).getByRole("checkbox", {
+        name: /endgültig gelöscht/
+      })
+    );
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+
+    expect(
+      await screen.findByRole("heading", { name: "Noch keine Spieltage" })
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Spieltag 1")).not.toBeInTheDocument();
+  });
+
+  it("erfasst ein Einzel-Highlight und berechnet den Beitrag", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "17");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer/),
+      "Alice"
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    const events = eventsPanel();
+    const row = (await within(events).findByText(/15–17 · 0,50 €/)).closest(
+      "tr"
+    );
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("Alice")).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText("Einzel")).toBeInTheDocument();
+
+    const summary = screen.getByText("Gesamtbetrag").closest("div");
+    expect(summary).not.toBeNull();
+    expect(within(summary as HTMLElement).getByText("1,00 €")).toBeInTheDocument();
+  });
+
+  it("bearbeitet Wert und Werfer eines Einzel-Highlights", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addSingleHighlight(season, {
+      gameDayId: 1,
+      category: "shortleg",
+      numericValue: 17,
+      throwerMemberId: 1
+    });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight 1 bearbeiten" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight bearbeiten"
+    });
+
+    const valueInput = within(dialog).getByLabelText(/Wert/);
+    await user.clear(valueInput);
+    await user.type(valueInput, "16");
+    await user.selectOptions(within(dialog).getByLabelText(/^Werfer/), "Bob");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Änderungen speichern" })
+    );
+
+    const events = eventsPanel();
+    const row = (await within(events).findByText("Bob")).closest("tr");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("16")).toBeInTheDocument();
+    expect(
+      within(row as HTMLElement).getByText(/15–17 · 0,50 €/)
+    ).toBeInTheDocument();
+  });
+
+  it("bearbeitet nur den Wert eines historischen Highlights mit archiviertem Werfer", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addSingleHighlight(season, {
+      gameDayId: 1,
+      category: "shortleg",
+      numericValue: 17,
+      throwerMemberId: 2
+    });
+    season = archiveMember(season, 2, "B");
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight 1 bearbeiten" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight bearbeiten"
+    });
+
+    const valueInput = within(dialog).getByLabelText(/Wert/);
+    await user.clear(valueInput);
+    await user.type(valueInput, "16");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Änderungen speichern" })
+    );
+
+    const events = eventsPanel();
+    const row = (await within(events).findByText("Bob")).closest("tr");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("16")).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText(/15–17 · 0,50 €/)).toBeInTheDocument();
+  });
+
+  it("löscht ein Highlight nach Bestätigung und berechnet neu", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addSingleHighlight(season, {
+      gameDayId: 1,
+      category: "shortleg",
+      numericValue: 17,
+      throwerMemberId: 1
+    });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight 1 löschen" })
+    );
+    const dialog = screen.getByRole("dialog", { name: "Highlight löschen" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight löschen" })
+    );
+
+    expect(
+      await screen.findByText("Noch keine Highlights an diesem Spieltag erfasst.")
+    ).toBeInTheDocument();
+    const summary = screen.getByText("Gesamtbetrag").closest("div");
+    expect(summary).not.toBeNull();
+    expect(within(summary as HTMLElement).getByText("0,00 €")).toBeInTheDocument();
+  });
+
+  it("erfasst ein Doppel-Shortleg als ein Ereignis mit zwei Werfern", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText("Art"),
+      "double"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "20");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer 1/),
+      "Alice"
+    );
+
+    const secondThrower = within(dialog).getByLabelText(/^Werfer 2/);
+    expect(
+      within(secondThrower).getByRole("option", { name: "Alice" })
+    ).toBeDisabled();
+
+    await user.selectOptions(secondThrower, "Bob");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    const events = eventsPanel();
+    const row = (await within(events).findByText("Alice & Bob")).closest("tr");
+    expect(row).not.toBeNull();
+    expect(
+      within(row as HTMLElement).getByText("Doppel-Shortleg")
+    ).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText("20")).toBeInTheDocument();
+  });
+
+  it("erfasst ein Doppel-Shortleg über den eigenen Bereich mit vorbelegter Art", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    expect(
+      screen.getByText("Noch keine Doppel-Shortlegs an diesem Spieltag erfasst.")
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Doppel-Shortleg hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+
+    expect(within(dialog).getByLabelText(/Kategorie/)).toHaveValue("shortleg");
+    expect(within(dialog).getByLabelText("Art")).toHaveValue("double");
+
+    await user.type(within(dialog).getByLabelText(/Wert/), "20");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer 1/),
+      "Alice"
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer 2/),
+      "Bob"
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    const doubleTable = await screen.findByRole("table", {
+      name: "Doppel-Shortlegs"
+    });
+    const row = within(doubleTable).getByText("Alice").closest("tr");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("Bob")).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText("20")).toBeInTheDocument();
+    expect(
+      within(row as HTMLElement).getByText(/18–20 · 1,00 €/)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Noch keine Doppel-Shortlegs an diesem Spieltag erfasst.")
+    ).not.toBeInTheDocument();
+  });
+
+  it("bietet archivierte Mitglieder nicht an, aber nachträglich angelegte", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason(["Alice", "Bob"]);
+    season = archiveMember(season, 2, "B");
+    season = addMember(season, { id: 3, displayName: "Carla" });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+
+    const thrower = within(dialog).getByLabelText(/^Werfer/);
+    expect(
+      within(thrower).getByRole("option", { name: "Alice" })
+    ).toBeInTheDocument();
+    expect(
+      within(thrower).getByRole("option", { name: "Carla" })
+    ).toBeInTheDocument();
+    expect(
+      within(thrower).queryByRole("option", { name: /Bob/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it("ändert die Doppel-Shortleg-Option nach Vorschau und berechnet neu", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addDoubleShortleg(season, {
+      gameDayId: 1,
+      numericValue: 20,
+      throwerMemberIds: [1, 2]
+    });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    const summary = screen.getByText("Gesamtbetrag").closest("div");
+    expect(summary).not.toBeNull();
+    expect(within(summary as HTMLElement).getByText("1,00 €")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("radio", { name: /Option B – Hälfte je Werfer/ })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Doppel-Shortleg-Option ändern"
+    });
+    expect(within(dialog).getByText(/1,00 € → 2,00 €/)).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Option übernehmen" })
+    );
+
+    const updatedSummary = (await screen.findByText("Gesamtbetrag")).closest(
+      "div"
+    );
+    expect(updatedSummary).not.toBeNull();
+    expect(
+      within(updatedSummary as HTMLElement).getByText("2,00 €")
+    ).toBeInTheDocument();
+  });
+
+  it("filtert die Ereignisliste über eine Rasterzelle", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addSingleHighlight(season, {
+      gameDayId: 1,
+      category: "shortleg",
+      numericValue: 17,
+      throwerMemberId: 1
+    });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", {
+        name: "Alice: Shortleg 15–17 – 1 Highlight"
+      })
+    );
+
+    const chip = screen.getByText(/Filter:/).closest("div");
+    expect(chip).not.toBeNull();
+    expect(within(chip as HTMLElement).getByText("Alice")).toBeInTheDocument();
+    expect(
+      within(chip as HTMLElement).getByText(/Shortleg 15–17/)
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Filter aufheben" })
+    );
+    expect(screen.queryByText(/Filter: Alice/)).not.toBeInTheDocument();
+  });
+
+  it("kennzeichnet Highlights ohne gültige Preisregel", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = {
+      ...season,
+      priceRules: season.priceRules.filter((rule) => rule.id === 1)
+    };
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "19");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer/),
+      "Alice"
+    );
+    expect(
+      within(dialog).getByText(/keine gültige Preisregel/)
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    expect(
+      await screen.findByText("1 Highlight hat keine gültige Preisregel.")
+    ).toBeInTheDocument();
+    expect(screen.getByText("keine gültige Preisregel")).toBeInTheDocument();
+  });
+
+  it("zeigt verständliche Fehler bei leerem Namen und ungültigem Wert", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await user.click(
+      screen.getAllByRole("button", { name: "Spieltag erstellen" })[0]
+    );
+    let dialog = screen.getByRole("dialog", { name: "Spieltag erstellen" });
+    await user.type(within(dialog).getByLabelText(/Name/), "   ");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Spieltag erstellen" })
+    );
+    expect(
+      within(dialog).getByText("Der Spieltagsname ist Pflicht.")
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    dialog = screen.getByRole("dialog", { name: "Highlight hinzufügen" });
+    await user.type(within(dialog).getByLabelText(/Wert/), "abc");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    expect(
+      within(dialog).getByText(
+        "Der Highlight-Wert muss eine nicht negative ganze Zahl sein."
+      )
+    ).toBeInTheDocument();
+  });
+});
