@@ -9,6 +9,7 @@ import {
   getMemberOrThrow,
   makeThrower
 } from "./members";
+import { clearRetainedPrice } from "./retention";
 import type {
   Category,
   EventType,
@@ -152,7 +153,8 @@ export function createDoubleShortleg(
 
 /**
  * Ändert den konkreten Wert und ermittelt die Preiszuordnung nach den
- * Neuberechnungsregeln neu.
+ * Neuberechnungsregeln neu. Eine bisher beibehaltene Preiszuordnung wird
+ * dabei beendet, weil der Wert nicht mehr zu ihr gehört.
  */
 export function updateHighlightValue(
   highlight: HighlightEvent,
@@ -161,13 +163,14 @@ export function updateHighlightValue(
   now = new Date().toISOString()
 ): HighlightEvent {
   assertValidHighlightValue(numericValue);
+  const cleared = clearRetainedPrice(highlight);
 
   return {
-    ...highlight,
+    ...cleared,
     numericValue,
     ruleId: reassignHighlightRule(
-      highlight.ruleId,
-      highlight.category,
+      cleared.ruleId,
+      cleared.category,
       numericValue,
       rules
     ),

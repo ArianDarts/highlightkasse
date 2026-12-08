@@ -2,28 +2,29 @@
 
 ## 1. Grundprinzip
 
-Ein Mannschaftsprofil ist eine eigenständige portable Datenbankdatei (vorgeschlagene Endung `.hkc`). SQLite wird empfohlen.
+Ein Mannschaftsprofil ist eine eigenständige portable Datenbankdatei (Endung `.hkc`) auf SQLite-Basis.
 
 - Eine `.hkc`-Datei entspricht genau einer Saison.
 - Alle fachlichen Datensätze dieser Saison liegen in dieser Datei.
 - Es darf keine zweite versteckte Datenbank geben, die zum Öffnen des Profils zwingend benötigt wird.
 - Es gibt keine Zahlungsdaten und kein Änderungsprotokoll in Version 1.
-- Es gibt keine dauerhaft gespeicherten Highlight-Preise. Preise werden aus den aktuell zugeordneten Preisregeln abgeleitet.
+- Es gibt keine dauerhafte Preis-Historie. Preise werden aus den aktuell zugeordneten Preisregeln abgeleitet. Eine ausdrücklich gewählte, vorübergehende Preis-Beibehaltung wird als Momentaufnahme am Highlight gespeichert.
+- Aktuelles Schema: **Version 2**. Dateien der Schema-Version 1 werden beim Öffnen mit Sicherungskopie migriert.
 
 ## 2. Entitäten
 
-Die folgende Struktur ist ein fachlicher und technischer Vorschlag. Die technische Tabellenstruktur darf verbessert werden, muss aber die fachlichen Beziehungen, Snapshots und Löschregeln erhalten.
+Die folgende Struktur beschreibt das implementierte Schema. Erweiterungen müssen die fachlichen Beziehungen, Snapshots und Löschregeln erhalten.
 
 ### 2.1 AppMeta
 
 | Feld | Typ / Constraint | Bedeutung |
 |---|---|---|
 | `application_id` | TEXT, Pflicht | Kennung, dass die Datei eine Highlightkasse-Datei ist |
-| `schema_version` | INTEGER, Pflicht | Version des Datenbankschemas |
+| `schema_version` | INTEGER, Pflicht | Version des Datenbankschemas (aktuell `2`) |
 | `app_version` | TEXT, Pflicht | App-Version, mit der die Datei zuletzt geöffnet/erstellt wurde |
 | `created_at` | TEXT (ISO 8601), Pflicht | Erstellungszeitpunkt |
 
-Genau ein Datensatz pro Datei.
+Genau ein Datensatz pro Datei. Zusätzlich setzt SQLite `PRAGMA user_version` auf die Schemaversion.
 
 ### 2.2 TeamProfile
 
@@ -55,6 +56,7 @@ Genau ein Profil pro Datei.
 Regeln:
 
 - Mitglieder werden beim Archivieren nicht physisch entfernt.
+- Mitglieder können zusätzlich endgültig gelöscht werden. Dabei wird zwischen `delete-highlights` und `keep-highlights` unterschieden (siehe 3.1).
 - Mehrere Mitglieder dürfen denselben `display_name` haben.
 - Die Identifikation erfolgt ausschließlich über `id`.
 - `archive_option` wird beim Archivieren gesetzt und bleibt als historische Angabe erhalten.
@@ -109,9 +111,10 @@ Regeln:
 - Neu angelegte Mitglieder werden nicht automatisch in bereits angelegte Spieltage aufgenommen.
 - Eine spätere Namensänderung aktualisiert `display_name_snapshot` nicht.
 - Wird ein Spieltag gelöscht, werden die zugehörigen Snapshot-Zeilen gelöscht.
-- Die Archivierung eines Mitglieds ist die einzige ausdrücklich definierte Ausnahme von der Unveränderlichkeit bestehender Spieltage:
+- Die Archivierung eines Mitglieds ist eine ausdrücklich definierte Ausnahme von der Unveränderlichkeit bestehender Spieltage:
   - Option A: `is_liable = 1` für alle bestehenden Spieltage.
   - Option B: keine Änderung der bestehenden Spieltage; das Mitglied wird nur in künftig angelegten Spieltagen nicht mehr übernommen.
+- Wird ein Mitglied endgültig gelöscht, werden seine Snapshot-Zeilen entfernt.
 - Archivierte Mitglieder erscheinen nicht im Mitglieder-Raster und nicht in der Werferauswahl. Sie können aber in der Abrechnungsliste eines bestehenden Spieltags als beitragspflichtig geführt werden (Option A sowie Option B für Spieltage bis zum Ausscheiden).
 
 ### 2.6 HighlightRule
@@ -134,10 +137,12 @@ Regeln:
 - 0,00 € ist erlaubt; negative Preise sind nicht erlaubt.
 - Deaktivierte Regeln gelten nicht für neue Highlights.
 - Bereits vorhandene Highlights, die einer inaktiven Regel zugeordnet sind, behalten diese Zuordnung und ihren Preis.
-- Eine Regel kann endgültig gelöscht werden. Vor der Löschung wird unterschieden:
-  - zugehörige Highlights ebenfalls löschen,
-  - zugehörige Highlights behalten.
-- Bei „behalten“ wird `HighlightEvent.rule_id` auf `NULL` gesetzt; die Highlights werden anschließend neu ausgewertet.
+- Eine Regel kann endgültig gelöscht werden. Die drei Strategien lauten:
+  - `delete-highlights`: zugehörige Highlights ebenfalls löschen,
+  - `keep-highlights`: zugehörige Highlights behalten und gegen verbleibende Regeln neu bewerten,
+  - `keep-prices`: zugehörige Highlights behalten und ihren bisherigen Preis als Momentaufnahme festschreiben.
+- Bei `keep-highlights` wird `HighlightEvent.rule_id` neu bestimmt oder auf `NULL` gesetzt; eine frühere Beibehaltung wird beendet.
+- Bei `keep-prices` wird `HighlightEvent.rule_id` auf `NULL` gesetzt, sofern er auf die gelöschte Regel verwies; die `retained_*`-Felder bleiben gültig.
 
 ### 2.7 HighlightEvent
 
@@ -150,6 +155,12 @@ Ein einzelnes Highlight-Ereignis.
 | `category` | TEXT, Pflicht, `highscore`, `highfinish` oder `shortleg` | Kategorie |
 | `numeric_value` | INTEGER, Pflicht, `>= 0` | Konkreter Wert (Score oder Dartanzahl) |
 | `rule_id` | INTEGER, FK auf `HighlightRule.id`, nullable, `ON DELETE SET NULL` | Aktuell zugeordnete Regel; `NULL` = keine gültige Preisregel |
+| `retained_price_per_payer_cents` | INTEGER, nullable, `>= 0` | Vorübergehend beibehaltener Preis pro Kopf in Cent |
+| `retained_rule_id` | INTEGER, nullable, bewusst ohne Fremdschlüssel | Bisherige Regel-ID der Momentaufnahme; darf auf eine gelöschte Regel verweisen |
+| `retained_range_min` | INTEGER, nullable | Bisherige Untergrenze der Momentaufnahme |
+| `retained_range_max` | INTEGER, nullable | Bisherige Obergrenze der Momentaufnahme |
+| `retained_category` | TEXT, nullable, `highscore`, `highfinish` oder `shortleg` | Bisherige Kategorie der Momentaufnahme |
+| `retained_at` | TEXT (ISO 8601), nullable | Zeitpunkt der Beibehaltung |
 | `event_type` | TEXT, Pflicht, `single` oder `double` | Einzel- oder Doppel-Shortleg |
 | `created_at` | TEXT (ISO 8601), Pflicht | Erfassungszeitpunkt |
 | `updated_at` | TEXT (ISO 8601), Pflicht | Letzte Änderung |
@@ -158,10 +169,12 @@ Constraints und Regeln:
 
 - `event_type = 'double'` ist nur bei `category = 'shortleg'` erlaubt.
 - `numeric_value` ist der konkrete Wert; es gibt keine halben Anzahlen.
-- **Es gibt keine Felder für einen festgeschriebenen Preis, eine eingefrorene Regelgrenze oder einen Preis-Snapshot.**
-- Der Preis wird bei jeder Auswertung aus der aktuell zugeordneten Regel abgeleitet.
-- `rule_id = NULL` bedeutet „keine gültige Preisregel“. Das Ereignis hat keinen Preis und erzeugt keinen Beitrag.
-- Die Abrechnungsoption für Doppel-Shortlegs wird ausschließlich am Spieltag (`GameDay.double_billing_mode`) gespeichert und gilt für alle Doppel-Shortlegs dieses Spieltags. Sie wird nicht pro Ereignis gespeichert; einzelne Doppel-Shortlegs können nicht abweichen. Wird die Spieltagseinstellung geändert, werden die Doppel-Shortlegs dieses Spieltags neu berechnet.
+- Regulär wird kein Preis festgeschrieben. Der Preis wird bei jeder Auswertung aus der aktuell zugeordneten Regel abgeleitet.
+- Die `retained_*`-Felder sind eine ausdrücklich benannte, vorübergehende Ausnahme. Sie werden nur gesetzt, wenn der Benutzer bei einer Regeländerung „Bisherige Preise beibehalten“ wählt.
+- Ein beibehaltener Preis hat Vorrang vor dem aktuellen Regelbestand und bleibt auch nach dem Löschen der ursprünglichen Regel gültig.
+- Eine vollständige Neuberechnung („Alle Highlights aktualisieren“, „Highlights neu bewerten“) sowie eine Wertänderung entfernen die `retained_*`-Felder.
+- `rule_id = NULL` ohne beibehaltenen Preis bedeutet „keine gültige Preisregel“. Das Ereignis hat keinen Preis und erzeugt keinen Beitrag.
+- Die Abrechnungsoption für Doppel-Shortlegs wird ausschließlich am Spieltag (`GameDay.double_billing_mode`) gespeichert und gilt für alle Doppel-Shortlegs dieses Spieltags. Sie wird nicht pro Ereignis gespeichert; einzelne Doppel-Shortlegs können nicht abweichen.
 - Wird der Spieltag gelöscht, wird das Ereignis kaskadierend gelöscht.
 
 ### 2.8 HighlightEventThrower
@@ -171,12 +184,12 @@ Zuordnung der Werfer zu einem Ereignis.
 | Feld | Typ / Constraint | Bedeutung |
 |---|---|---|
 | `highlight_event_id` | INTEGER, FK auf `HighlightEvent.id`, `ON DELETE CASCADE` | Ereignis |
-| `member_id` | INTEGER, FK auf `Member.id` | Mitglied |
+| `member_id` | INTEGER, FK auf `Member.id`, **nullable** | Mitglied; `NULL` bei historischem Werfer nach Mitgliedslöschung |
 | `thrower_order` | INTEGER, Pflicht, `1` oder `2` | Werferposition |
 | `display_name_snapshot` | TEXT, Pflicht | Historischer Anzeigename des Werfers |
 
 Primärschlüssel: (`highlight_event_id`, `thrower_order`).
-Eindeutig: (`highlight_event_id`, `member_id`).
+Eindeutig: (`highlight_event_id`, `member_id`). SQLite behandelt mehrere `NULL`-Werte als unterschiedlich; dadurch können auch beide Werfer eines Doppel-Shortlegs historisch (`NULL`) sein.
 
 Regeln:
 
@@ -189,6 +202,8 @@ Regeln:
 - Für Mitglieder, die erst nach dem Anlegen des Spieltags angelegt und als Werfer ausgewählt werden, wird der Name zum Zeitpunkt der Auswahl gespeichert.
 - Spätere Namensänderungen verändern `display_name_snapshot` nicht.
 - Archivierte Mitglieder können nicht als Werfer ausgewählt werden.
+- Wird ein Mitglied mit `keep-highlights` gelöscht, bleibt die Werferzeile mit `member_id = NULL` und unverändertem `display_name_snapshot` erhalten.
+- Wird ein Mitglied mit `delete-highlights` gelöscht, werden alle betroffenen Ereignisse samt Werferzeilen gelöscht.
 - Wird der Spieltag gelöscht, werden die Werferzuordnungen kaskadierend gelöscht.
 
 ### 2.9 Nicht vorhandene Entitäten
@@ -198,10 +213,10 @@ Folgende Entitäten sind in Version 1 ausdrücklich **nicht** vorhanden:
 - `Payment` / Zahlungsvorgänge
 - `AuditLog` / Änderungsprotokoll
 - `HighlightRuleVersion` / separate Regelversions-Tabelle
-- Preis-Snapshot-Tabelle oder eingefrorene Highlight-Preise
+- Preis-Snapshot-Tabelle oder unveränderliche Highlight-Preis-Historie
 - Spieltagsstatus „offen“/„abgeschlossen“
 
-Die Historie wird über die Snapshots in `GameDayMember` und `HighlightEventThrower` abgebildet. Preise werden nicht historisiert, sondern immer aus den aktuellen Preisregeln abgeleitet. Ein separates Änderungsprotokoll ist nicht vorgesehen.
+Die Historie wird über die Snapshots in `GameDayMember` und `HighlightEventThrower` abgebildet. Die `retained_*`-Spalten in `HighlightEvent` sind keine unveränderliche Historie, sondern eine vorübergehende Momentaufnahme. Ein separates Änderungsprotokoll ist nicht vorgesehen.
 
 ## 3. Beziehungen
 
@@ -214,7 +229,7 @@ GameDay 1 ── n HighlightEvent
 HighlightEvent 1 ── n HighlightEventThrower   (n = 1 oder 2)
 HighlightRule 1 ── n HighlightEvent            (rule_id nullable, ON DELETE SET NULL)
 Member 1 ── n GameDayMember
-Member 1 ── n HighlightEventThrower
+Member 1 ── n HighlightEventThrower            (member_id nullable)
 ```
 
 ### 3.1 Löschregeln
@@ -223,10 +238,13 @@ Member 1 ── n HighlightEventThrower
 |---|---|
 | Spieltag löschen | `GameDay` wird gelöscht. `GameDayMember`, `HighlightEvent` und über diese `HighlightEventThrower` werden kaskadierend gelöscht. Endgültig, kein Archiv. |
 | Highlight löschen | `HighlightEvent` und `HighlightEventThrower` werden gelöscht. Berechnungen und Statistiken werden neu abgeleitet. |
-| Preisregel löschen – Highlights ebenfalls löschen | Die zugehörigen `HighlightEvent`- und `HighlightEventThrower`-Datensätze werden gelöscht; anschließend werden alle verbleibenden Highlights neu ausgewertet. |
-| Preisregel löschen – Highlights behalten | `HighlightRule` wird gelöscht. `HighlightEvent.rule_id` wird `NULL`. Alle Highlights werden neu ausgewertet; ggf. werden sie einer anderen aktiven Regel zugeordnet oder als „keine gültige Preisregel“ markiert. |
+| Preisregel löschen – Highlights ebenfalls löschen | Die zugehörigen `HighlightEvent`- und `HighlightEventThrower`-Datensätze werden gelöscht; nicht betroffene Highlights bleiben unverändert. |
+| Preisregel löschen – Highlights neu bewerten | `HighlightRule` wird gelöscht. Betroffene Highlights werden gegen die verbleibenden Regeln neu ausgewertet; `rule_id` wird neu gesetzt oder `NULL`. Eine frühere Beibehaltung wird beendet. |
+| Preisregel löschen – bisherige Preise beibehalten | `HighlightRule` wird gelöscht. Betroffene Highlights behalten ihre `retained_*`-Momentaufnahme; ein Verweis auf die gelöschte Regel wird auf `NULL` gesetzt. |
 | Mitglied archivieren | Kein physisches Löschen. `status = archived`, `archive_option`, `archived_at` werden gesetzt. Bei Option A wird `GameDayMember.is_liable` für bestehende Spieltage auf `1` gesetzt; bei Option B bleiben bestehende Spieltage unverändert und das Mitglied wird in künftigen Spieltagen nicht mehr übernommen. Historische Referenzen bleiben. |
 | Mitglied reaktivieren | `status = active`, `reactivated_at` wird gesetzt. Bestehende Spieltage bleiben unverändert; neue Spieltage nehmen das Mitglied wieder auf. |
+| Mitglied löschen – Highlights ebenfalls löschen (`delete-highlights`) | `Member` und `GameDayMember`-Zeilen werden gelöscht. Alle Highlights, an denen das Mitglied als Werfer beteiligt ist, werden samt Werferzeilen gelöscht. Doppel-Shortlegs werden als ganzes Ereignis entfernt. |
+| Mitglied löschen – Highlights behalten (`keep-highlights`) | `Member` und `GameDayMember`-Zeilen werden gelöscht. `HighlightEventThrower.member_id` betroffener Werfer wird `NULL`; `display_name_snapshot` bleibt erhalten. Highlights und Doppel-Shortlegs bleiben vollständig bestehen. |
 
 ## 4. Berechnungen
 
@@ -245,19 +263,22 @@ Berechnungsergebnisse:
 
 Geld immer als Integer-Cent. Für Doppel-Shortleg-Option B gilt: jeder beitragspflichtige Werfer zahlt `ceil(p / 2)`; die Summe kann bei ungeradem `p` um 1 Cent über dem mathematischen Halbierungswert liegen.
 
+Historische Werfer ohne Mitgliedsbezug werden bei der persönlichen Zuordnung übersprungen. Ihre Highlights bleiben in Gesamtzahlen, Kategorie-/Regelstatistiken, Spieltagsübersichten und Beitragssummen enthalten.
+
 ### 4.1 Preiszuordnung
 
-1. Der Preis eines Highlights wird nicht gespeichert, sondern aus `rule_id` und der aktuellen Regel abgeleitet.
-2. Bei jeder Änderung an Preisen oder Wertebereichen werden alle Highlights neu ausgewertet.
-3. Ein Highlight behält seine zugeordnete Regel, solange diese existiert und ihr Wertebereich den konkreten Wert enthält – auch wenn die Regel inaktiv ist.
-4. Andernfalls wird eine aktive Regel derselben Kategorie gesucht, deren Wertebereich den Wert enthält.
-5. Gibt es keine passende aktive Regel, wird `rule_id = NULL` gesetzt („keine gültige Preisregel“).
-6. Für neue Highlights werden ausschließlich aktive Regeln berücksichtigt.
-7. Es gibt keine manuelle Preiszuweisung.
+1. Regulär wird der Preis eines Highlights nicht gespeichert, sondern aus `rule_id` und der aktuellen Regel abgeleitet.
+2. Liegt eine beibehaltene Preiszuordnung vor, hat diese Vorrang vor dem aktuellen Regelbestand.
+3. Bei einer vollständigen Neuberechnung werden alle Highlights neu ausgewertet und eine Beibehaltung entfernt.
+4. Ein Highlight behält seine zugeordnete Regel, solange diese existiert und ihr Wertebereich den konkreten Wert enthält – auch wenn die Regel inaktiv ist.
+5. Andernfalls wird eine aktive Regel derselben Kategorie gesucht, deren Wertebereich den Wert enthält.
+6. Gibt es keine passende aktive Regel, wird `rule_id = NULL` gesetzt („keine gültige Preisregel“).
+7. Für neue Highlights werden ausschließlich aktive Regeln berücksichtigt.
+8. Es gibt keine manuelle Preiszuweisung.
 
 ### 4.2 Unzugeordnete Highlights
 
-- `rule_id = NULL`.
+- `rule_id = NULL` und kein beibehaltener Preis.
 - Kein Preis, kein Beitrag.
 - Nicht in monetären Summen; betroffene Summen werden als unvollständig gekennzeichnet.
 - In Highlight-Anzahlen und persönlichen Statistiken enthalten.
@@ -266,16 +287,30 @@ Geld immer als Integer-Cent. Für Doppel-Shortleg-Option B gilt: jeder beitragsp
 
 ## 5. Snapshot-Regeln
 
-1. Ein Highlight speichert **keinen** Preis und keine Regelgrenze. Es speichert nur die aktuell zugeordnete `rule_id`.
-2. Änderungen an der Preisliste verändern die Preise bestehender Highlights automatisch, weil diese aus den aktuellen Regeln abgeleitet werden.
-3. Es gibt keine Option „nur zukünftige Highlights ändern“.
-4. Spieltag-Mitglieder-Snapshots halten fest, wer für diesen Spieltag beitragspflichtig war und welcher Name damals galt.
-5. Eine spätere Archivierung mit Austrittsoption A passt die Beitragspflicht in bestehenden Spieltagen gemäß den Regeln in `BUSINESS_RULES.md` an. Bei Austrittsoption B bleiben bestehende Spieltage unverändert; das Mitglied wird nur in künftig angelegten Spieltagen nicht mehr übernommen.
-6. Eine spätere Namensänderung verändert vergangene Spieltage nicht.
-7. Ein endgültig gelöschter Spieltag entfernt seine Snapshots und Highlights. Das ist die ausdrücklich gewünschte Ausnahme von der Historienbewahrung.
-8. Die Abrechnungsoption für Doppel-Shortlegs wird am Spieltag gespeichert und gilt für alle Doppel-Shortlegs dieses Spieltags; sie wird nicht pro Ereignis eingefroren.
+1. Ein Highlight speichert regulär **keinen** Preis und keine Regelgrenze. Es speichert nur die aktuell zugeordnete `rule_id`.
+2. Eine vorübergehende Preis-Beibehaltung wird in den `retained_*`-Feldern gespeichert. Sie ist keine dauerhafte Historie und wird bei einer vollständigen Neuberechnung entfernt.
+3. Änderungen an der Preisliste verändern die Preise bestehender Highlights automatisch, sofern keine Beibehaltung gewählt wurde.
+4. Es gibt keine Option „nur zukünftige Highlights ändern“.
+5. Spieltag-Mitglieder-Snapshots halten fest, wer für diesen Spieltag beitragspflichtig war und welcher Name damals galt.
+6. Eine spätere Archivierung mit Austrittsoption A passt die Beitragspflicht in bestehenden Spieltagen gemäß den Regeln in `BUSINESS_RULES.md` an. Bei Austrittsoption B bleiben bestehende Spieltage unverändert.
+7. Eine spätere Namensänderung verändert vergangene Spieltage nicht.
+8. Ein endgültig gelöschter Spieltag entfernt seine Snapshots und Highlights. Das ist die ausdrücklich gewünschte Ausnahme von der Historienbewahrung.
+9. Eine endgültige Mitgliedslöschung entfernt die Person; bei `keep-highlights` bleiben Highlight- und Werfer-Snapshots mit historischem Namen erhalten.
+10. Die Abrechnungsoption für Doppel-Shortlegs wird am Spieltag gespeichert und gilt für alle Doppel-Shortlegs dieses Spieltags; sie wird nicht pro Ereignis eingefroren.
 
-## 6. Portabilität und Dateisicherheit
+## 6. Schema-Migration V1 → V2
+
+Die Migration ist Bestandteil des Persistenzkerns und wird beim Öffnen einer Datei mit `PRAGMA user_version = 1` ausgeführt.
+
+1. Vor der Migration wird eine Sicherungskopie der `.hkc`-Datei angelegt.
+2. `highlight_event` erhält die Spalten `retained_price_per_payer_cents`, `retained_rule_id`, `retained_range_min`, `retained_range_max`, `retained_category` und `retained_at`.
+3. `highlight_event_thrower` wird über `create → copy → drop → rename` neu aufgebaut, damit `member_id` optional wird. Der Index `idx_highlight_event_thrower_member` wird neu angelegt.
+4. Alle bestehenden Daten, insbesondere Mitglieder, Spieltage, Preisregeln, Highlights und Werfer-Snapshots, bleiben erhalten.
+5. Nach erfolgreicher Migration wird `PRAGMA user_version = 2` gesetzt und `app_meta.schema_version` aktualisiert.
+6. Die Migration ist transaktional. Bei einem Fehler bleibt die Originaldatei unverändert nutzbar.
+7. Neue Profile werden direkt mit Schema-Version 2 angelegt.
+
+## 7. Portabilität und Dateisicherheit
 
 - SQLite-Datei mit Schema-Version und `application_id`.
 - Transaktionen bei Änderungen, die mehrere Datensätze betreffen.
@@ -288,12 +323,12 @@ Geld immer als Integer-Cent. Für Doppel-Shortleg-Option B gilt: jeder beitragsp
 - Keine WAL-Sidecar-Dateien als Pflichtbestandteil; die Datei muss als einzelne portable Datei kopierbar bleiben.
 - Massen-Neuberechnungen nach Preisänderungen müssen transaktional erfolgen.
 
-## 7. Gleichzeitige Nutzung
+## 8. Gleichzeitige Nutzung
 
 Version 1 unterstützt keine gleichzeitige Bearbeitung derselben `.hkc`-Datei auf mehreren Rechnern. Es ist immer nur eine Saison gleichzeitig geöffnet. Die Anwendung soll beim Öffnen bzw. Speichern verständlich auf Dateisperren oder Konflikte reagieren.
 
 Dateien sollen nicht gleichzeitig über Netzlaufwerk/Cloudordner auf mehreren Rechnern bearbeitet werden. Für den Austausch Datei schließen, kopieren/versenden und auf dem anderen Gerät öffnen.
 
-## 8. Klärungsstand
+## 9. Klärungsstand
 
 Alle fachlichen Fragen Q-01 bis Q-08 sind geklärt. Es verbleiben keine offenen Modellfragen.

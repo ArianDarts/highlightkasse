@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import {
+  addDoubleShortleg,
   addGameDay,
   addMember,
   addPriceRule,
@@ -10,6 +11,8 @@ import {
   archiveMember,
   createSeason,
   createTeamProfile,
+  deleteMember as deleteMemberDomain,
+  type MemberDeletionStrategy,
   type Season
 } from "../../domain";
 import { MembersPage } from "./MembersPage";
@@ -41,18 +44,62 @@ function baseSeason(): Season {
   return season;
 }
 
-function Harness({ initial }: { initial: Season }) {
+function deletionSeason(): Season {
+  let season = baseSeason();
+  season = addDoubleShortleg(season, {
+    id: 2,
+    gameDayId: 1,
+    numericValue: 16,
+    throwerMemberIds: [1, 2]
+  });
+  return season;
+}
+
+function Harness({
+  initial,
+  deleteError,
+  onSeason
+}: {
+  initial: Season;
+  deleteError?: string;
+  onSeason?: (season: Season) => void;
+}) {
   const seasonRef = useRef(initial);
   const [season, setSeason] = useState(initial);
 
-  const applyUpdate = async (mutator: (current: Season) => Season) => {
-    const next = mutator(seasonRef.current);
+  const commit = (next: Season) => {
     seasonRef.current = next;
     setSeason(next);
+    onSeason?.(next);
     return next;
   };
 
-  return <MembersPage season={season} applyUpdate={applyUpdate} />;
+  const applyUpdate = async (mutator: (current: Season) => Season) => {
+    return commit(mutator(seasonRef.current));
+  };
+
+  const deleteMember = async (
+    memberId: number,
+    strategy: MemberDeletionStrategy
+  ) => {
+    if (deleteError) {
+      throw new Error(deleteError);
+    }
+    return commit(deleteMemberDomain(seasonRef.current, memberId, strategy));
+  };
+
+  return (
+    <MembersPage
+      season={season}
+      applyUpdate={applyUpdate}
+      deleteMember={deleteMember}
+    />
+  );
+}
+
+function summaryValue(dialog: HTMLElement, label: string): string {
+  const term = within(dialog).getByText(label);
+  return term.parentElement?.querySelector("dd")?.textContent ?? "";
 }
 
 describe("Mitglieder-Seite", () => {
@@ -196,5 +243,213 @@ describe("Mitglieder-Seite", () => {
     );
 
     expect(await screen.findByText("Alice Neu")).toBeInTheDocument();
+  });
+
+  it("zeigt vor der Löschung die Vorschau und löscht Mitglied samt Highlights", async () => {
+    const user = userEvent.setup();
+    const saved: Season[] = [];
+    render(
+      <Harness
+        initial={deletionSeason()}
+        onSeason={(next) => saved.push(next)}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "Alice löschen" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Mitglied löschen: Alice"
+    });
+
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
+    const confirm = within(dialog).getByRole("button", {
+      name: "Mitglied löschen"
+    });
+    expect(confirm).toBeDisabled();
+    expect(
+      within(dialog).getByText(/Bitte wählen Sie eine Variante/)
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("radio", {
+        name: /Mitglied und alle Highlights löschen/
+      })
+    );
+
+    expect(confirm).toBeEnabled();
+    expect(summaryValue(dialog, "Betroffene Highlights")).toBe("2");
+    expect(summaryValue(dialog, "Betroffene Spieltage")).toBe("Spieltag 1");
+    expect(summaryValue(dialog, "Betroffene Doppel-Shortlegs")).toBe("1");
+    expect(summaryValue(dialog, "Kasse gesamt")).toContain(
+      "0,50 € → 0,00 €"
+    );
+    expect(summaryValue(dialog, "Kasse gesamt")).toContain("-0,50 €");
+    expect(summaryValue(dialog, "Soll des Mitglieds")).toContain(
+      "0,00 € → 0,00 €"
+    );
+    expect(summaryValue(dialog, "Verbleibende Mitglieder")).toBe("1");
+    expect(
+      within(dialog).getByText("2 Highlights werden endgültig gelöscht.")
+    ).toBeInTheDocument();
+
+    await user.click(confirm);
+
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(screen.queryByText("Alice")).not.toBeInTheDocument();
+    const applied = saved[saved.length - 1];
+    expect(applied.members.map((member) => member.displayName)).toEqual([
+      "Bob"
+    ]);
+    expect(applied.highlights).toHaveLength(0);
+  });
+
+  it("behält bei der zweiten Variante die Highlights mit historischem Werfernamen", async () => {
+    const user = userEvent.setup();
+    const saved: Season[] = [];
+    render(
+      <Harness
+        initial={deletionSeason()}
+        onSeason={(next) => saved.push(next)}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "Alice löschen" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Mitglied löschen: Alice"
+    });
+
+    await user.click(
+      within(dialog).getByRole("radio", {
+        name: /Mitglied löschen, Highlights behalten/
+      })
+    );
+
+    expect(summaryValue(dialog, "Betroffene Highlights")).toBe("2");
+    expect(summaryValue(dialog, "Betroffene Spieltage")).toBe("Spieltag 1");
+    expect(summaryValue(dialog, "Betroffene Doppel-Shortlegs")).toBe("1");
+    expect(summaryValue(dialog, "Kasse gesamt")).toContain(
+      "0,50 € → 0,50 €"
+    );
+    expect(summaryValue(dialog, "Kasse gesamt")).toContain("0,00 €");
+    expect(summaryValue(dialog, "Verbleibende Mitglieder")).toBe("1");
+    expect(
+      within(dialog).getByText(
+        /2 Highlights bleiben mit dem historischen Werfernamen/
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/2 Werferzuordnungen werden vom Mitglied gelöst/)
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Mitglied löschen" })
+    );
+
+    expect(await screen.findByText("Bob")).toBeInTheDocument();
+    expect(screen.queryByText("Alice")).not.toBeInTheDocument();
+    const applied = saved[saved.length - 1];
+    expect(applied.members.map((member) => member.displayName)).toEqual([
+      "Bob"
+    ]);
+    expect(applied.highlights).toHaveLength(2);
+
+    const single = applied.highlights.find((highlight) => highlight.id === 1);
+    expect(single?.throwers[0].memberId).toBeNull();
+    expect(single?.throwers[0].displayNameSnapshot).toBe("Alice");
+
+    const double = applied.highlights.find((highlight) => highlight.id === 2);
+    expect(double?.throwers).toHaveLength(2);
+    expect(double?.throwers.some((thrower) => thrower.memberId === null)).toBe(
+      true
+    );
+    expect(double?.throwers.some((thrower) => thrower.memberId === 2)).toBe(
+      true
+    );
+  });
+
+  it("bricht die Löschung ohne Änderung ab", async () => {
+    const user = userEvent.setup();
+    const saved: Season[] = [];
+    render(
+      <Harness
+        initial={deletionSeason()}
+        onSeason={(next) => saved.push(next)}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "Alice löschen" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Mitglied löschen: Alice"
+    });
+
+    await user.click(
+      within(dialog).getByRole("radio", {
+        name: /Mitglied löschen, Highlights behalten/
+      })
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Abbrechen" })
+    );
+
+    expect(
+      screen.queryByRole("dialog", { name: "Mitglied löschen: Alice" })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(saved).toHaveLength(0);
+  });
+
+  it("zeigt einen Fehler beim Speichern und behält das Mitglied", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        initial={deletionSeason()}
+        deleteError="Speichern fehlgeschlagen"
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "Alice löschen" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Mitglied löschen: Alice"
+    });
+
+    await user.click(
+      within(dialog).getByRole("radio", {
+        name: /Mitglied und alle Highlights löschen/
+      })
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Mitglied löschen" })
+    );
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Speichern fehlgeschlagen"
+    );
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+  });
+
+  it("löscht auch ein archiviertes Mitglied endgültig", async () => {
+    const user = userEvent.setup();
+    const season = archiveMember(baseSeason(), 2, "B");
+    render(<Harness initial={season} />);
+
+    await user.click(screen.getByRole("button", { name: "Bob löschen" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Mitglied löschen: Bob"
+    });
+
+    await user.click(
+      within(dialog).getByRole("radio", {
+        name: /Mitglied und alle Highlights löschen/
+      })
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Mitglied löschen" })
+    );
+
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.queryByText("Bob")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Option B · archiviert am/)
+    ).not.toBeInTheDocument();
   });
 });

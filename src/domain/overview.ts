@@ -59,6 +59,9 @@ function memberNameFallback(season: Season): Map<number, string> {
   }
   for (const event of season.highlights) {
     for (const thrower of event.throwers) {
+      if (thrower.memberId === null) {
+        continue;
+      }
       if (!names.has(thrower.memberId)) {
         names.set(thrower.memberId, thrower.displayNameSnapshot);
       }

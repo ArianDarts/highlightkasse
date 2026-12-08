@@ -1,10 +1,24 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <title>Highlightkasse</title>
+    <script>
+      // Verhindert ein kurzes Aufblitzen des Light Mode bei gespeichertem Dark Mode.
+      (function () {
+        try {
+          if (
+            window.localStorage.getItem("highlightkasse.theme.v1") === "dark"
+          ) {
+            document.documentElement.dataset.theme = "dark";
+          }
+        } catch (error) {
+          // Ohne zugänglichen Speicher bleibt der Light Mode Standard.
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

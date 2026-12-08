@@ -33,6 +33,8 @@ Später eventuell:
 
 Die Anwendung soll als installierbare bzw. ausführbare Desktop-Anwendung bereitgestellt werden. Gewünschtes Ergebnis ist eine Windows-EXE bzw. ein Windows-Installationspaket. Es soll keine browserbasierte Website sein, die der Benutzer manuell über einen lokalen Server starten muss.
 
+Entwicklung und automatisierte Tests laufen lokal unter Fedora/Linux. Der Windows-Build wird über GitHub Actions auf `windows-latest` erzeugt und als Workflow-Artefakt bereitgestellt; Tags `v*` erzeugen zusätzlich ein GitHub-Release.
+
 ## 3. Offline-Betrieb
 
 Die Kernfunktionen müssen vollständig offline funktionieren:
@@ -69,7 +71,7 @@ Eine Mannschaftsdatei kann:
 
 Bevorzugtes internes Format: SQLite-Datenbankdatei mit eigener Dateiendung `.hkc`. Die Datei muss alle für das Profil notwendigen Daten enthalten. Keine externen Datenbankserver oder versteckten Pflichtdateien.
 
-Beim Öffnen einer Datei sind Schema-Version und Datenintegrität zu prüfen. Bei inkompatiblen oder beschädigten Dateien muss eine verständliche Fehlermeldung erscheinen; die Originaldatei darf nicht stillschweigend überschrieben werden.
+Beim Öffnen einer Datei werden Schema-Version und Datenintegrität geprüft. Dateien der Schema-Version 1 werden mit vorheriger Sicherungskopie auf Schema-Version 2 migriert. Bei inkompatiblen oder beschädigten Dateien erscheint eine verständliche Fehlermeldung; die Originaldatei darf nicht stillschweigend überschrieben werden.
 
 Es können mehrere unabhängige `.hkc`-Dateien angelegt und geöffnet werden. Es ist jedoch immer nur eine Saison gleichzeitig geöffnet.
 
@@ -82,7 +84,7 @@ Nach Öffnen eines Profils wird eine Hauptoberfläche mit linker Seitenleiste an
 3. Preisliste
 4. Spieltage
 
-Der Profilname soll im Fenster oder in der Seitenleiste sichtbar sein. Ein Wechsel zu einer anderen Datei soll möglich sein, ohne Daten zu vermischen.
+Der Profilname soll im Fenster oder in der Seitenleiste sichtbar sein. Ein Wechsel zu einer anderen Datei soll möglich sein, ohne Daten zu vermischen. In der Startansicht und in der oberen Leiste steht ein Umschalter für Light und Dark Mode bereit.
 
 ## 6. Kernprinzip der Beitragsberechnung
 
@@ -94,37 +96,45 @@ Anwesenheit ist kein Kriterium für die Beitragspflicht. Ein Mitglied muss auch 
 
 Ein Mitglied muss nicht zwingend beitragspflichtig sein, um als Werfer ausgewählt zu werden. Beitragspflicht und Werferberechtigung sind voneinander unabhängig. Nicht beitragspflichtige Werfer zahlen für das Ereignis nichts; die übrigen beitragspflichtigen Mitglieder zahlen nach den normalen Regeln.
 
-**Preisberechnung:** Es gibt keine dauerhaft festgeschriebenen alten Preise. Jede Änderung an Preisen oder Wertebereichen berechnet alle vorhandenen Highlights über alle Spieltage hinweg neu. Maßgeblich sind immer die aktuell gültigen Preisregeln. Kann ein Highlight keiner gültigen Regel mehr zugeordnet werden, wird es als „keine gültige Preisregel“ gekennzeichnet; es entsteht kein falscher Preis, und die betroffenen Summen werden als unvollständig ausgewiesen.
+**Preisberechnung:** Grundsätzlich gibt es keine dauerhaft festgeschriebenen alten Preise. Jede Änderung an Preisen oder Wertebereichen berechnet alle vorhandenen Highlights über alle Spieltage hinweg neu. Maßgeblich sind die aktuell gültigen Preisregeln. Bei betroffenen Highlights kann der Benutzer jedoch bewusst „Bisherige Preise beibehalten“ wählen. Diese Beibehaltung ist eine vorübergehende Momentaufnahme und wird durch eine spätere vollständige Neuberechnung wieder beendet. Kann ein Highlight keiner gültigen Regel mehr zugeordnet werden, wird es als „keine gültige Preisregel“ gekennzeichnet; es entsteht kein falscher Preis, und die betroffenen Summen werden als unvollständig ausgewiesen.
 
 **Spieltage:** Es gibt keinen Status „offen“ oder „abgeschlossen“. Spieltage können jederzeit angelegt und bearbeitet werden und müssen nicht abgeschlossen werden.
 
-**Mitglieder:** Mitglieder werden archiviert statt physisch gelöscht. Bei der Archivierung wird zwischen zwei Optionen unterschieden: Option A („Beitrag für alles“) hält das Mitglied für alle bestehenden und künftigen Spieltage beitragspflichtig; Option B („Nur gespielte Spieltage“) hält es für alle Spieltage bis zum Ausscheiden beitragspflichtig, aber nicht für danach angelegte Spieltage. Für Option B ist keine Erfassung einzelner Spiele, Matches oder Legs erforderlich.
+**Mitglieder:** Mitglieder können archiviert oder endgültig gelöscht werden. Bei der Archivierung wird zwischen zwei Optionen unterschieden: Option A („Beitrag für alles“) hält das Mitglied für alle bestehenden und künftigen Spieltage beitragspflichtig; Option B („Nur gespielte Spieltage“) hält es für alle Spieltage bis zum Ausscheiden beitragspflichtig, aber nicht für danach angelegte Spieltage. Für Option B ist keine Erfassung einzelner Spiele, Matches oder Legs erforderlich. Die endgültige Löschung ist davon getrennt und bietet zwei Strategien: „Mitglied und alle Highlights löschen“ oder „Mitglied löschen, Highlights behalten“. Bei der zweiten Variante bleiben die Highlights mit historischem Werfernamen erhalten.
 
 Die verbindlichen Regeln stehen vollständig in `BUSINESS_RULES.md`. Bei Unklarheiten hat dieses Dokument Vorrang vor technischen Annahmen.
 
-## 7. Umfang von Version 1
+## 7. Umfang von Version 1.1.0
 
-### 7.1 Bestandteil von Version 1
+### 7.1 Bestandteil von Version 1.1.0
 
 - Startansicht und Profilverwaltung
 - neue Saison anlegen, bestehende `.hkc`-Datei öffnen, Datei wechseln
-- Mitglieder hinzufügen, bearbeiten, löschen/archivieren, reaktivieren
+- Migration bestehender Profile von Schema-Version 1 auf Schema-Version 2
+- Mitglieder hinzufügen, bearbeiten, archivieren, reaktivieren und endgültig löschen
 - Mitglieder-Snapshots pro Spieltag
 - Archivierung mit Austrittsoption A („Beitrag für alles“) oder B („Nur gespielte Spieltage“)
+- endgültige Mitgliederlöschung mit den Strategien „Highlights löschen“ und „Highlights behalten“
+- historische Werfer ohne aktiven Mitgliedsbezug, auch in Doppel-Shortlegs
 - Preisliste mit den Kategorien Highscore, Highfinish und Shortleg
 - Preisregeln hinzufügen, bearbeiten, deaktivieren, reaktivieren und löschen
-- Spieltage anlegen, bearbeiten und endgültig löschen
+- Preisregeländerungen mit den Strategien „Alle Highlights aktualisieren“ und „Bisherige Preise beibehalten“
+- Regel-Löschung mit den Strategien „Highlights löschen“, „Highlights neu bewerten“ und „Bisherige Preise beibehalten“
+- Vorschauen für Regeländerungen, Regel-Löschungen und Mitgliederlöschungen
+- Spieltage anlegen, bearbeiten, sortieren und endgültig löschen
 - Highlights mit konkreten Werten erfassen, bearbeiten und löschen
 - Einzel- und Doppel-Shortlegs
-- automatische Neuberechnung aller Highlights bei Preis- oder Bereichsänderungen
 - Kennzeichnung von Highlights ohne gültige Preisregel und unvollständiger Summen
+- Kennzeichnung beibehaltener Preise und historischer Werfer
 - automatische Beitragsberechnung in Integer-Cent
 - Saisonübersicht, Mitgliederabrechnung, Spieltagsabrechnung und Statistiken
 - PDF-Exporte: Saisongesamtabrechnung, einzelner Spieltag, Mitgliederstatistik, Saisonübersicht mit allen Highlights
+- Light- und Dark-Theme mit lokal gespeicherter Auswahl
+- zurückhaltendes, desktoporientiertes Design
 - automatisches, transaktionales Speichern
 - portable `.hkc`-Dateien
 
-### 7.2 Nicht Bestandteil von Version 1
+### 7.2 Nicht Bestandteil von Version 1.1.0
 
 - Zahlungsverwaltung (erfasste Zahlungen, Teilzahlungen, offene Forderungen, Guthaben, Stornierungen)
 - allgemeine Anwesenheitskontrolle (keine Erfassung einzelner Spiele, Matches oder Legs)
@@ -139,15 +149,16 @@ Die verbindlichen Regeln stehen vollständig in `BUSINESS_RULES.md`. Bei Unklarh
 - Anbindung an Dart-Scoring-Software
 - mobile App
 - mehrere Saisons innerhalb einer `.hkc`-Datei
+- dauerhafte, unveränderliche Preis-Historie (die Preis-Beibehaltung ist ausdrücklich nur eine vorübergehende Momentaufnahme)
 
 ## 8. Qualitätsziele
 
 - einfache Bedienung auch für technisch weniger versierte Benutzer
-- klare, moderne und aufgeräumte Desktop-Oberfläche
+- klare, zurückhaltende und aufgeräumte Desktop-Oberfläche in Light und Dark Mode
 - schnelle Eingabe vieler Highlights mit konkreten Werten
 - korrekte und nachvollziehbare Geldberechnung
-- transparente, automatische Neuberechnung bei Preisänderungen ohne falsche oder eingefrorene Preise
-- robuste Speicherung und verständliche Fehlerbehandlung
-- gute Testabdeckung der Abrechnungslogik
+- transparente, automatische Neuberechnung bei Preisänderungen mit bewusster Option zur vorübergehenden Preis-Beibehaltung
+- robuste Speicherung, verlustfreie Migrationen und verständliche Fehlerbehandlung
+- gute Testabdeckung der Abrechnungs-, Migrations- und Löschlogik
 - keine unnötige Komplexität
 - vollständig deutsche Oberfläche und deutsche Zahlen-/Datumsformate

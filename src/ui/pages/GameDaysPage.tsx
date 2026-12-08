@@ -15,6 +15,7 @@ import {
   previewGameDayDeletion,
   previewHighlightValueChange,
   previewNewHighlightRule,
+  resolveHighlightPrice,
   setGameDayDoubleBillingMode,
   updateDoubleHighlightThrowers,
   updateGameDay,
@@ -59,6 +60,9 @@ const CATEGORY_ORDER: Record<Category, number> = {
   shortleg: 2
 };
 
+/** Formularwert für einen historischen Werfer ohne aktiven Mitgliedsbezug. */
+const HISTORICAL_THROWER_VALUE = "__historical__";
+
 interface GridFilter {
   memberId: number;
   ruleId: number;
@@ -77,7 +81,8 @@ interface HighlightFormValues {
   category: Category;
   eventType: EventType;
   numericValue: number;
-  throwerMemberIds: number[];
+  /** `null` steht für einen historischen Werfer eines gelöschten Mitglieds. */
+  throwerMemberIds: (number | null)[];
 }
 
 type DialogState =
@@ -87,7 +92,6 @@ type DialogState =
   | {
       kind: "add-highlight";
       gameDayId: number;
-      preset?: { category: Category; eventType: EventType };
     }
   | { kind: "edit-highlight"; gameDayId: number; highlightId: number }
   | { kind: "delete-highlight"; gameDayId: number; highlightId: number }
@@ -113,6 +117,52 @@ function sortMembers(members: readonly Member[]): Member[] {
 
 function formatDelta(cents: number): string {
   return `${cents > 0 ? "+" : ""}${formatEuro(cents)}`;
+}
+
+interface HighlightPriceCellProps {
+  highlight: HighlightEvent;
+  season: Season;
+}
+
+/**
+ * Zeigt die tatsächlich gültige Preiszuordnung eines Highlights.
+ * Beibehaltene Preise stammen aus einer Momentaufnahme und bleiben auch dann
+ * sichtbar, wenn die ursprüngliche Preisregel inzwischen gelöscht wurde.
+ */
+function HighlightPriceCell({ highlight, season }: HighlightPriceCellProps) {
+  const resolved = resolveHighlightPrice(highlight, season.priceRules);
+  if (!resolved) {
+    return (
+      <span className="badge badge--warning">keine gültige Preisregel</span>
+    );
+  }
+
+  const range =
+    resolved.rangeMin !== null && resolved.rangeMax !== null
+      ? ` ${resolved.rangeMin}–${resolved.rangeMax}`
+      : "";
+  const rule =
+    resolved.ruleId === null
+      ? null
+      : season.priceRules.find((candidate) => candidate.id === resolved.ruleId) ??
+        null;
+
+  return (
+    <span>
+      {CATEGORY_LABELS[resolved.category]}
+      {range} · {formatEuro(resolved.pricePerPayerCents)}
+      {resolved.retained ? (
+        <span
+          className="badge badge--muted"
+          title="Der Preis stammt aus einer früheren Regelzuordnung und bleibt vorübergehend erhalten. Eine spätere vollständige Neuberechnung kann ihn aktualisieren."
+        >
+          beibehalten
+        </span>
+      ) : rule && !rule.active ? (
+        <span className="badge badge--muted">inaktiv</span>
+      ) : null}
+    </span>
+  );
 }
 
 function optionalText(value: string): string | null {
@@ -200,20 +250,33 @@ export function GameDaysPage({
     gameDayId: number,
     values: HighlightFormValues
   ) => {
-    await applyUpdate((current) =>
-      values.eventType === "double"
-        ? addDoubleShortleg(current, {
-            gameDayId,
-            numericValue: values.numericValue,
-            throwerMemberIds: values.throwerMemberIds
-          })
-        : addSingleHighlight(current, {
-            gameDayId,
-            category: values.category,
-            numericValue: values.numericValue,
-            throwerMemberId: values.throwerMemberIds[0]
-          })
-    );
+    const firstThrower = values.throwerMemberIds[0];
+    const secondThrower = values.throwerMemberIds[1];
+
+    if (values.eventType === "double") {
+      if (firstThrower == null || secondThrower == null) {
+        throw new Error("Bitte zwei unterschiedliche Werfer auswählen.");
+      }
+      await applyUpdate((current) =>
+        addDoubleShortleg(current, {
+          gameDayId,
+          numericValue: values.numericValue,
+          throwerMemberIds: [firstThrower, secondThrower]
+        })
+      );
+    } else {
+      if (firstThrower == null) {
+        throw new Error("Bitte einen Werfer auswählen.");
+      }
+      await applyUpdate((current) =>
+        addSingleHighlight(current, {
+          gameDayId,
+          category: values.category,
+          numericValue: values.numericValue,
+          throwerMemberId: firstThrower
+        })
+      );
+    }
     setDialog(null);
   };
 
@@ -240,17 +303,25 @@ export function GameDaysPage({
       // das Bearbeiten eines historischen Highlights scheitern, dessen
       // Werfer inzwischen archiviert ist, obwohl sich nur der Wert ändert.
       if (throwersChanged) {
+        const activeThrowerIds = values.throwerMemberIds.filter(
+          (memberId): memberId is number => memberId !== null
+        );
+        if (activeThrowerIds.length !== values.throwerMemberIds.length) {
+          throw new Error(
+            "Historische Werfer gelöschter Mitglieder können nicht neu zugeordnet werden."
+          );
+        }
         next =
           values.eventType === "double"
             ? updateDoubleHighlightThrowers(
                 next,
                 eventId,
-                values.throwerMemberIds
+                activeThrowerIds
               )
             : updateSingleHighlightThrower(
                 next,
                 eventId,
-                values.throwerMemberIds[0]
+                activeThrowerIds[0]
               );
       }
       return next;
@@ -320,13 +391,6 @@ export function GameDaysPage({
             setDialog({
               kind: "add-highlight",
               gameDayId: selectedGameDay.id
-            })
-          }
-          onAddDoubleShortleg={() =>
-            setDialog({
-              kind: "add-highlight",
-              gameDayId: selectedGameDay.id,
-              preset: { category: "shortleg", eventType: "double" }
             })
           }
           onEditHighlight={(highlightId) =>
@@ -415,7 +479,6 @@ export function GameDaysPage({
         <HighlightFormDialog
           mode="add"
           season={season}
-          preset={dialog.preset}
           onClose={() => setDialog(null)}
           onSubmit={(values) =>
             handleAddHighlight(selectedGameDay.id, values)
@@ -654,7 +717,6 @@ interface GameDayDetailViewProps {
   onEdit: () => void;
   onDelete: () => void;
   onAddHighlight: () => void;
-  onAddDoubleShortleg: () => void;
   onEditHighlight: (highlightId: number) => void;
   onDeleteHighlight: (highlightId: number) => void;
   onDoubleBillingChange: (mode: DoubleBillingMode) => void;
@@ -670,7 +732,6 @@ function GameDayDetailView({
   onEdit,
   onDelete,
   onAddHighlight,
-  onAddDoubleShortleg,
   onEditHighlight,
   onDeleteHighlight,
   onDoubleBillingChange,
@@ -718,6 +779,9 @@ function GameDayDetailView({
   }
   for (const highlight of dayHighlights) {
     for (const thrower of highlight.throwers) {
+      if (thrower.memberId === null) {
+        continue;
+      }
       const member = memberById.get(thrower.memberId);
       if (member?.status === "active") {
         gridMemberIds.add(member.id);
@@ -882,6 +946,125 @@ function GameDayDetailView({
         </div>
       ) : null}
 
+      <section className="panel" aria-labelledby="events-title">
+        <div className="panel__header panel__header--row">
+          <div>
+            <h2 id="events-title">Erfasste Highlights</h2>
+            <p className="muted">
+              Die Ereignisliste ist die primäre Erfassungs- und
+              Bearbeitungsoberfläche.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="button button--primary"
+            onClick={onAddHighlight}
+          >
+            Highlight hinzufügen
+          </button>
+        </div>
+
+        {filter ? (
+          <div className="filter-chip">
+            <span>
+              Filter: <strong>{filterMemberName}</strong>
+              {filterRule
+                ? ` · ${CATEGORY_LABELS[filterRule.category]} ${formatRange(
+                    filterRule
+                  )}`
+                : ""}
+            </span>
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              onClick={() => onFilterChange(null)}
+            >
+              Filter aufheben
+            </button>
+          </div>
+        ) : null}
+
+        {filteredHighlights.length === 0 ? (
+          <p className="muted">
+            {filter
+              ? "Keine Ereignisse für den gewählten Filter."
+              : "Noch keine Highlights an diesem Spieltag erfasst."}
+          </p>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Werfer</th>
+                  <th scope="col">Kategorie</th>
+                  <th scope="col">Preisregel</th>
+                  <th scope="col" className="numeric">
+                    Wert
+                  </th>
+                  <th scope="col">Art</th>
+                  <th scope="col">Aktionen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredHighlights.map((highlight) => {
+                  return (
+                    <tr key={highlight.id}>
+                      <td>
+                        <span className="table-primary">
+                          {highlight.throwers
+                            .map((thrower) => thrower.displayNameSnapshot)
+                            .join(" & ")}
+                        </span>
+                        {highlight.throwers.some(
+                          (thrower) => thrower.memberId === null
+                        ) ? (
+                          <span className="table-subtext">
+                            historische Werfer (Mitglied gelöscht)
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{CATEGORY_LABELS[highlight.category]}</td>
+                      <td>
+                        <HighlightPriceCell
+                          highlight={highlight}
+                          season={season}
+                        />
+                      </td>
+                      <td className="numeric">{highlight.numericValue}</td>
+                      <td>
+                        {highlight.eventType === "double"
+                          ? "Doppel-Shortleg"
+                          : "Einzel"}
+                      </td>
+                      <td>
+                        <div className="table-actions">
+                          <button
+                            type="button"
+                            className="button button--ghost button--small"
+                            aria-label={`Highlight ${highlight.id} bearbeiten`}
+                            onClick={() => onEditHighlight(highlight.id)}
+                          >
+                            Bearbeiten
+                          </button>
+                          <button
+                            type="button"
+                            className="button button--ghost button--small"
+                            aria-label={`Highlight ${highlight.id} löschen`}
+                            onClick={() => onDeleteHighlight(highlight.id)}
+                          >
+                            Löschen
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       <section className="panel" aria-labelledby="grid-title">
         <div className="panel__header">
           <div>
@@ -975,7 +1158,7 @@ function GameDayDetailView({
       </section>
 
       <section className="panel" aria-labelledby="double-shortlegs-title">
-        <div className="panel__header panel__header--row">
+        <div className="panel__header">
           <div>
             <h2 id="double-shortlegs-title">Doppel-Shortlegs</h2>
             <p className="muted">
@@ -983,14 +1166,11 @@ function GameDayDetailView({
               unterschiedlichen Werfern. Es wird nicht als zwei
               Einzel-Shortlegs gezählt.
             </p>
+            <p className="hint">
+              Doppel-Shortlegs werden über „Highlight hinzufügen“ mit der Art
+              „Doppel-Shortleg“ erfasst.
+            </p>
           </div>
-          <button
-            type="button"
-            className="button button--primary"
-            onClick={onAddDoubleShortleg}
-          >
-            Doppel-Shortleg hinzufügen
-          </button>
         </div>
 
         {doubleHighlights.length === 0 ? (
@@ -1013,41 +1193,30 @@ function GameDayDetailView({
               </thead>
               <tbody>
                 {doubleHighlights.map((highlight) => {
-                  const rule =
-                    highlight.ruleId === null
-                      ? null
-                      : season.priceRules.find(
-                          (candidate) =>
-                            candidate.id === highlight.ruleId &&
-                            candidate.category === highlight.category
-                        ) ?? null;
-
                   return (
                     <tr key={highlight.id}>
                       <td>
-                        {rule ? (
-                          <span>
-                            {CATEGORY_LABELS[rule.category]}{" "}
-                            {formatRange(rule)} ·{" "}
-                            {formatEuro(rule.pricePerPayerCents)}
-                            {rule.active ? null : (
-                              <span className="badge badge--muted">
-                                inaktiv
-                              </span>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="badge badge--warning">
-                            keine gültige Preisregel
-                          </span>
-                        )}
+                        <HighlightPriceCell
+                          highlight={highlight}
+                          season={season}
+                        />
                       </td>
                       <td className="numeric">{highlight.numericValue}</td>
                       <td>
                         {highlight.throwers[0]?.displayNameSnapshot ?? "—"}
+                        {highlight.throwers[0]?.memberId === null ? (
+                          <span className="table-subtext">
+                            historischer Werfer
+                          </span>
+                        ) : null}
                       </td>
                       <td>
                         {highlight.throwers[1]?.displayNameSnapshot ?? "—"}
+                        {highlight.throwers[1]?.memberId === null ? (
+                          <span className="table-subtext">
+                            historischer Werfer
+                          </span>
+                        ) : null}
                       </td>
                       <td>
                         <div className="table-actions">
@@ -1076,61 +1245,6 @@ function GameDayDetailView({
             </table>
           </div>
         )}
-      </section>
-
-      <section className="panel" aria-labelledby="double-billing-title">
-        <div className="panel__header">
-          <div>
-            <h2 id="double-billing-title">Doppel-Shortleg-Abrechnung</h2>
-            <p className="muted">
-              Gilt ausschließlich für alle Doppel-Shortlegs dieses Spieltags.
-              Die Auswahl wird als Voreinstellung für danach angelegte
-              Spieltage übernommen.
-            </p>
-          </div>
-        </div>
-
-        <div className="radio-list">
-          {(
-            ["exempt_both", "half_each"] as const
-          ).map((mode) => (
-            <label
-              key={mode}
-              className={
-                gameDay.doubleBillingMode === mode
-                  ? "radio-card radio-card--selected"
-                  : "radio-card"
-              }
-            >
-              <input
-                type="radio"
-                name={`double-mode-${gameDay.id}`}
-                value={mode}
-                checked={gameDay.doubleBillingMode === mode}
-                onChange={() => onDoubleBillingChange(mode)}
-              />
-              <span>
-                <strong>{DOUBLE_MODE_LABELS[mode]}</strong>
-                <span className="radio-card__hint">
-                  {mode === "exempt_both"
-                    ? "Beide Werfer sind vollständig beitragsfrei; die übrigen beitragspflichtigen Mitglieder zahlen den vollen Preis."
-                    : "Beide Werfer zahlen jeweils die aufgerundete Hälfte des Preises; die übrigen beitragspflichtigen Mitglieder zahlen den vollen Preis."}
-                </span>
-              </span>
-            </label>
-          ))}
-        </div>
-
-        {statistics.doubleShortlegs > 0 ? (
-          <p className="hint">
-            Eine Änderung berechnet die {statistics.doubleShortlegs}{" "}
-            {statistics.doubleShortlegs === 1
-              ? "vorhandene Doppel-Shortleg"
-              : "vorhandenen Doppel-Shortlegs"}{" "}
-            dieses Spieltags neu. Die Auswirkung wird vor dem Speichern
-            angezeigt.
-          </p>
-        ) : null}
       </section>
 
       <section className="panel" aria-labelledby="billing-title">
@@ -1195,137 +1309,59 @@ function GameDayDetailView({
         )}
       </section>
 
-      <section className="panel" aria-labelledby="events-title">
-        <div className="panel__header panel__header--row">
+      <section className="panel" aria-labelledby="double-billing-title">
+        <div className="panel__header">
           <div>
-            <h2 id="events-title">Erfasste Highlights</h2>
+            <h2 id="double-billing-title">Doppel-Shortleg-Abrechnung</h2>
             <p className="muted">
-              Die Ereignisliste ist die primäre Erfassungs- und
-              Bearbeitungsoberfläche.
+              Gilt ausschließlich für alle Doppel-Shortlegs dieses Spieltags.
+              Die Auswahl wird als Voreinstellung für danach angelegte
+              Spieltage übernommen.
             </p>
           </div>
-          <button
-            type="button"
-            className="button button--primary"
-            onClick={onAddHighlight}
-          >
-            Highlight hinzufügen
-          </button>
         </div>
 
-        {filter ? (
-          <div className="filter-chip">
-            <span>
-              Filter: <strong>{filterMemberName}</strong>
-              {filterRule
-                ? ` · ${CATEGORY_LABELS[filterRule.category]} ${formatRange(
-                    filterRule
-                  )}`
-                : ""}
-            </span>
-            <button
-              type="button"
-              className="button button--ghost button--small"
-              onClick={() => onFilterChange(null)}
+        <div className="radio-list">
+          {(
+            ["exempt_both", "half_each"] as const
+          ).map((mode) => (
+            <label
+              key={mode}
+              className={
+                gameDay.doubleBillingMode === mode
+                  ? "radio-card radio-card--selected"
+                  : "radio-card"
+              }
             >
-              Filter aufheben
-            </button>
-          </div>
-        ) : null}
+              <input
+                type="radio"
+                name={`double-mode-${gameDay.id}`}
+                value={mode}
+                checked={gameDay.doubleBillingMode === mode}
+                onChange={() => onDoubleBillingChange(mode)}
+              />
+              <span>
+                <strong>{DOUBLE_MODE_LABELS[mode]}</strong>
+                <span className="radio-card__hint">
+                  {mode === "exempt_both"
+                    ? "Beide Werfer sind vollständig beitragsfrei; die übrigen beitragspflichtigen Mitglieder zahlen den vollen Preis."
+                    : "Beide Werfer zahlen jeweils die aufgerundete Hälfte des Preises; die übrigen beitragspflichtigen Mitglieder zahlen den vollen Preis."}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
 
-        {filteredHighlights.length === 0 ? (
-          <p className="muted">
-            {filter
-              ? "Keine Ereignisse für den gewählten Filter."
-              : "Noch keine Highlights an diesem Spieltag erfasst."}
+        {statistics.doubleShortlegs > 0 ? (
+          <p className="hint">
+            Eine Änderung berechnet die {statistics.doubleShortlegs}{" "}
+            {statistics.doubleShortlegs === 1
+              ? "vorhandene Doppel-Shortleg"
+              : "vorhandenen Doppel-Shortlegs"}{" "}
+            dieses Spieltags neu. Die Auswirkung wird vor dem Speichern
+            angezeigt.
           </p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Werfer</th>
-                  <th scope="col">Kategorie</th>
-                  <th scope="col">Preisregel</th>
-                  <th scope="col" className="numeric">
-                    Wert
-                  </th>
-                  <th scope="col">Art</th>
-                  <th scope="col">Aktionen</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredHighlights.map((highlight) => {
-                  const rule =
-                    highlight.ruleId === null
-                      ? null
-                      : season.priceRules.find(
-                          (candidate) =>
-                            candidate.id === highlight.ruleId &&
-                            candidate.category === highlight.category
-                        ) ?? null;
-
-                  return (
-                    <tr key={highlight.id}>
-                      <td>
-                        <span className="table-primary">
-                          {highlight.throwers
-                            .map((thrower) => thrower.displayNameSnapshot)
-                            .join(" & ")}
-                        </span>
-                      </td>
-                      <td>{CATEGORY_LABELS[highlight.category]}</td>
-                      <td>
-                        {rule ? (
-                          <span>
-                            {CATEGORY_LABELS[rule.category]}{" "}
-                            {formatRange(rule)} ·{" "}
-                            {formatEuro(rule.pricePerPayerCents)}
-                            {rule.active ? null : (
-                              <span className="badge badge--muted">
-                                inaktiv
-                              </span>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="badge badge--warning">
-                            keine gültige Preisregel
-                          </span>
-                        )}
-                      </td>
-                      <td className="numeric">{highlight.numericValue}</td>
-                      <td>
-                        {highlight.eventType === "double"
-                          ? "Doppel-Shortleg"
-                          : "Einzel"}
-                      </td>
-                      <td>
-                        <div className="table-actions">
-                          <button
-                            type="button"
-                            className="button button--ghost button--small"
-                            aria-label={`Highlight ${highlight.id} bearbeiten`}
-                            onClick={() => onEditHighlight(highlight.id)}
-                          >
-                            Bearbeiten
-                          </button>
-                          <button
-                            type="button"
-                            className="button button--ghost button--small"
-                            aria-label={`Highlight ${highlight.id} löschen`}
-                            onClick={() => onDeleteHighlight(highlight.id)}
-                          >
-                            Löschen
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        ) : null}
       </section>
     </>
   );
@@ -1612,7 +1648,6 @@ interface HighlightFormDialogProps {
   mode: "add" | "edit";
   season: Season;
   event?: HighlightEvent;
-  preset?: { category: Category; eventType: EventType };
   onClose: () => void;
   onSubmit: (values: HighlightFormValues) => Promise<void>;
 }
@@ -1621,27 +1656,37 @@ function HighlightFormDialog({
   mode,
   season,
   event,
-  preset,
   onClose,
   onSubmit
 }: HighlightFormDialogProps) {
   const [category, setCategory] = useState<Category>(
-    event?.category ?? preset?.category ?? "highscore"
+    event?.category ?? "highscore"
   );
   const [eventType, setEventType] = useState<EventType>(
-    event?.eventType ?? preset?.eventType ?? "single"
+    event?.eventType ?? "single"
   );
   const [valueInput, setValueInput] = useState(
     event ? String(event.numericValue) : ""
   );
   const [thrower1, setThrower1] = useState(
-    event?.throwers[0] ? String(event.throwers[0].memberId) : ""
+    event?.throwers[0]
+      ? event.throwers[0].memberId === null
+        ? HISTORICAL_THROWER_VALUE
+        : String(event.throwers[0].memberId)
+      : ""
   );
   const [thrower2, setThrower2] = useState(
-    event?.throwers[1] ? String(event.throwers[1].memberId) : ""
+    event?.throwers[1]
+      ? event.throwers[1].memberId === null
+        ? HISTORICAL_THROWER_VALUE
+        : String(event.throwers[1].memberId)
+      : ""
   );
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const hasHistoricalThrowers =
+    event?.throwers.some((thrower) => thrower.memberId === null) ?? false;
 
   const activeMembers = sortMembers(
     season.members.filter((member) => member.status === "active")
@@ -1703,12 +1748,21 @@ function HighlightFormDialog({
       return;
     }
 
-    const throwerIds =
+    const rawThrowerValues =
       effectiveEventType === "double"
-        ? [Number(thrower1), Number(thrower2)]
-        : [Number(thrower1)];
+        ? [thrower1, thrower2]
+        : [thrower1];
+    const throwerIds: (number | null)[] = rawThrowerValues.map((value) =>
+      value === HISTORICAL_THROWER_VALUE ? null : Number(value)
+    );
 
-    if (throwerIds.some((memberId) => !Number.isInteger(memberId) || memberId <= 0)) {
+    if (
+      throwerIds.some(
+        (memberId) =>
+          memberId !== null &&
+          (!Number.isInteger(memberId) || memberId <= 0)
+      )
+    ) {
       setError(
         effectiveEventType === "double"
           ? "Bitte zwei unterschiedliche Werfer auswählen."
@@ -1717,8 +1771,14 @@ function HighlightFormDialog({
       return;
     }
 
+    if (mode === "add" && throwerIds.some((memberId) => memberId === null)) {
+      setError("Historische Werfer können nicht neu ausgewählt werden.");
+      return;
+    }
+
     if (
       effectiveEventType === "double" &&
+      throwerIds[0] !== null &&
       throwerIds[0] === throwerIds[1]
     ) {
       setError("Derselbe Spieler darf nicht beide Werferpositionen belegen.");
@@ -1841,48 +1901,46 @@ function HighlightFormDialog({
           />
         </label>
 
-        <div className="form-row">
-          <label className="field">
-            <span>
-              {effectiveEventType === "double" ? "Werfer 1" : "Werfer"}{" "}
-              <span aria-hidden="true">*</span>
-            </span>
-            <select
-              value={thrower1}
-              onChange={(event) => setThrower1(event.target.value)}
-            >
-              <option value="">Bitte wählen</option>
-              {selectableMembers.map((member) => (
-                <option
-                  key={member.id}
-                  value={member.id}
-                  disabled={
-                    effectiveEventType === "double" &&
-                    String(member.id) === thrower2
-                  }
-                >
-                  {member.displayName}
-                  {member.status === "archived" ? " (ehemalig)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {effectiveEventType === "double" ? (
+        {hasHistoricalThrowers ? (
+          <div className="form-row">
+            {event?.throwers.map((thrower, index) => (
+              <div className="field" key={`${thrower.throwerOrder}-${index}`}>
+                <span>
+                  {effectiveEventType === "double"
+                    ? `Werfer ${index + 1}`
+                    : "Werfer"}
+                </span>
+                <p className="table-primary">
+                  {thrower.displayNameSnapshot}
+                </p>
+                {thrower.memberId === null ? (
+                  <span className="table-subtext">
+                    historischer Werfer (Mitglied gelöscht)
+                  </span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="form-row">
             <label className="field">
               <span>
-                Werfer 2 <span aria-hidden="true">*</span>
+                {effectiveEventType === "double" ? "Werfer 1" : "Werfer"}{" "}
+                <span aria-hidden="true">*</span>
               </span>
               <select
-                value={thrower2}
-                onChange={(event) => setThrower2(event.target.value)}
+                value={thrower1}
+                onChange={(event) => setThrower1(event.target.value)}
               >
                 <option value="">Bitte wählen</option>
                 {selectableMembers.map((member) => (
                   <option
                     key={member.id}
                     value={member.id}
-                    disabled={String(member.id) === thrower1}
+                    disabled={
+                      effectiveEventType === "double" &&
+                      String(member.id) === thrower2
+                    }
                   >
                     {member.displayName}
                     {member.status === "archived" ? " (ehemalig)" : ""}
@@ -1890,10 +1948,45 @@ function HighlightFormDialog({
                 ))}
               </select>
             </label>
-          ) : null}
-        </div>
 
-        {effectiveEventType === "double" && thrower1 && thrower2 ? (
+            {effectiveEventType === "double" ? (
+              <label className="field">
+                <span>
+                  Werfer 2 <span aria-hidden="true">*</span>
+                </span>
+                <select
+                  value={thrower2}
+                  onChange={(event) => setThrower2(event.target.value)}
+                >
+                  <option value="">Bitte wählen</option>
+                  {selectableMembers.map((member) => (
+                    <option
+                      key={member.id}
+                      value={member.id}
+                      disabled={String(member.id) === thrower1}
+                    >
+                      {member.displayName}
+                      {member.status === "archived" ? " (ehemalig)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
+        )}
+
+        {hasHistoricalThrowers ? (
+          <p className="hint">
+            Historische Werfer gelöschter Mitglieder bleiben sichtbar, können
+            aber nicht erneut als aktive Werfer ausgewählt werden. Der Wert des
+            Highlights kann weiterhin bearbeitet werden.
+          </p>
+        ) : null}
+
+        {!hasHistoricalThrowers &&
+        effectiveEventType === "double" &&
+        thrower1 &&
+        thrower2 ? (
           <p className="hint">
             {memberName(Number(thrower1))} und {memberName(Number(thrower2))}{" "}
             bilden gemeinsam ein Doppel-Shortleg. Es wird als ein Ereignis

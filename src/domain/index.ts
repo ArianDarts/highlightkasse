@@ -16,9 +16,20 @@ export * from "./billing";
 export * from "./statistics";
 export * from "./overview";
 export * from "./preview";
+export {
+  clearRetainedPrice,
+  effectiveRuleId,
+  hasRetainedPrice,
+  resolveHighlightPrice,
+  retainHighlightPrice,
+  retainHighlightPrices
+} from "./retention";
+export type { ResolvedHighlightPrice } from "./retention";
 
 export {
   activeRulesMatching,
+  applyPriceRuleActivation,
+  applyPriceRuleUpdate,
   applyRuleDeletion,
   assignRuleForNewHighlight,
   assertValidHighlightValue,
@@ -28,11 +39,14 @@ export {
   rangesOverlap,
   reassignHighlightRule,
   recalculateHighlights,
+  recalculateNonRetainedHighlights,
   validatePriceRuleInput
 } from "./priceRules";
 export type {
   PriceRuleInput,
   PriceRulePatch,
+  RuleChangeResult,
+  RuleChangeStrategy,
   RuleDeletionResult,
   RuleDeletionStrategy
 } from "./priceRules";
@@ -45,6 +59,12 @@ export {
   updateMemberDetails
 } from "./members";
 export type { MemberDetailsPatch } from "./members";
+
+export { applyMemberDeletion } from "./memberDeletion";
+export type {
+  MemberDeletionResult,
+  MemberDeletionStrategy
+} from "./memberDeletion";
 
 export {
   deleteGameDayCascade,

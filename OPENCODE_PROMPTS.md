@@ -1,5 +1,16 @@
 # OPENCODE_PROMPTS – Arbeitsanweisungen für die schrittweise Umsetzung
 
+> **Historischer Hinweis:** Dieses Dokument protokolliert die schrittweise
+> Umsetzung der Basisversion 1.0.0. Die Arbeitspakete WP1–WP12 der Version
+> 1.1.0 sind in `docs/WORKLOG_1.1.0.md` dokumentiert. Aussagen wie „keine
+> dauerhaft festgeschriebenen Preise“ oder „Mitglieder werden nicht physisch
+> entfernt“ beschreiben den Stand der Basisversion und werden durch die
+> aktuellen Dokumente ergänzt: Seit 1.1.0 gibt es eine ausdrücklich gewählte,
+> vorübergehende Preis-Beibehaltung, drei Regel-Löschstrategien und eine
+> endgültige Mitgliedslöschung mit zwei Strategien. Maßgeblich sind immer
+> `BUSINESS_RULES.md`, `DATA_MODEL.md`, `UI_DESIGN.md`,
+> `TECHNICAL_REQUIREMENTS.md` und `TEST_PLAN.md` in ihrer aktuellen Fassung.
+
 ## Vorbereitungen
 
 1. Alle Markdown-Dokumente liegen im Projektordner.

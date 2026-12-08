@@ -6,10 +6,13 @@ import {
   calculateSeasonBilling,
   formatEuro,
   previewMemberArchive,
+  previewMemberDeletion,
   reactivateMember,
   updateMember,
   type ArchiveOption,
   type Member,
+  type MemberDeletionPreview,
+  type MemberDeletionStrategy,
   type Season
 } from "../../domain";
 import { Modal } from "../components/Modal";
@@ -18,6 +21,10 @@ import { describeError, formatDate } from "../lib/format";
 export interface MembersPageProps {
   season: Season;
   applyUpdate: (mutator: (season: Season) => Season) => Promise<Season>;
+  deleteMember: (
+    memberId: number,
+    strategy: MemberDeletionStrategy
+  ) => Promise<Season>;
 }
 
 type MemberDialog =
@@ -25,6 +32,7 @@ type MemberDialog =
   | { kind: "edit"; memberId: number }
   | { kind: "archive"; memberId: number }
   | { kind: "reactivate"; memberId: number }
+  | { kind: "delete"; memberId: number }
   | { kind: "details"; memberId: number }
   | null;
 
@@ -46,7 +54,11 @@ function sortMembers(members: readonly Member[]): Member[] {
   });
 }
 
-export function MembersPage({ season, applyUpdate }: MembersPageProps) {
+export function MembersPage({
+  season,
+  applyUpdate,
+  deleteMember
+}: MembersPageProps) {
   const [dialog, setDialog] = useState<MemberDialog>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -90,6 +102,14 @@ export function MembersPage({ season, applyUpdate }: MembersPageProps) {
       setActionError(describeError(error));
       throw error;
     }
+  };
+
+  const handleDelete = async (
+    memberId: number,
+    strategy: MemberDeletionStrategy
+  ) => {
+    await deleteMember(memberId, strategy);
+    setDialog(null);
   };
 
   return (
@@ -232,6 +252,16 @@ export function MembersPage({ season, applyUpdate }: MembersPageProps) {
                       <button
                         type="button"
                         className="button button--ghost button--small"
+                        aria-label={`${member.displayName} löschen`}
+                        onClick={() =>
+                          setDialog({ kind: "delete", memberId: member.id })
+                        }
+                      >
+                        Löschen
+                      </button>
+                      <button
+                        type="button"
+                        className="button button--ghost button--small"
                         aria-label={`${member.displayName} Details`}
                         onClick={() =>
                           setDialog({ kind: "details", memberId: member.id })
@@ -289,6 +319,20 @@ export function MembersPage({ season, applyUpdate }: MembersPageProps) {
                 member={member}
                 onClose={() => setDialog(null)}
                 onSubmit={() => handleReactivate(member.id)}
+              />
+            ) : null;
+          })()
+        : null}
+
+      {dialog?.kind === "delete"
+        ? (() => {
+            const member = selectedMember(dialog.memberId);
+            return member ? (
+              <DeleteMemberDialog
+                season={season}
+                member={member}
+                onClose={() => setDialog(null)}
+                onSubmit={(strategy) => handleDelete(member.id, strategy)}
               />
             ) : null;
           })()
@@ -577,6 +621,231 @@ function ArchiveMemberDialog({
         Nach dem Archivieren erscheint das Mitglied nicht mehr im
         Mitglieder-Raster und nicht mehr in der Werferauswahl.
       </p>
+
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </Modal>
+  );
+}
+
+interface DeleteMemberDialogProps {
+  season: Season;
+  member: Member;
+  onClose: () => void;
+  onSubmit: (strategy: MemberDeletionStrategy) => Promise<void>;
+}
+
+function DeleteMemberDialog({
+  season,
+  member,
+  onClose,
+  onSubmit
+}: DeleteMemberDialogProps) {
+  const [strategy, setStrategy] = useState<MemberDeletionStrategy | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const preview: MemberDeletionPreview | null = strategy
+    ? previewMemberDeletion(season, member.id, strategy)
+    : null;
+  const affectedHighlightCount = preview?.affectedHighlightIds.length ?? 0;
+  const affectedDoubleShortlegCount = preview
+    ? season.highlights.filter(
+        (highlight) =>
+          highlight.eventType === "double" &&
+          preview.affectedHighlightIds.includes(highlight.id)
+      ).length
+    : 0;
+  const affectedGameDays = preview
+    ? preview.affectedGameDayIds.map((gameDayId) => {
+        const gameDay = season.gameDays.find(
+          (candidate) => candidate.id === gameDayId
+        );
+        return gameDay ? gameDay.name : `Spieltag ${gameDayId}`;
+      })
+    : [];
+  const remainingMemberCount = season.members.length - 1;
+
+  const handleSubmit = async () => {
+    if (!strategy) {
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onSubmit(strategy);
+    } catch (caught) {
+      setError(describeError(caught));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`Mitglied löschen: ${member.displayName}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            className="button button--ghost"
+            onClick={onClose}
+            disabled={submitting}
+          >
+            Abbrechen
+          </button>
+          <button
+            type="button"
+            className="button button--primary"
+            onClick={handleSubmit}
+            disabled={!strategy || submitting}
+          >
+            Mitglied löschen
+          </button>
+        </>
+      }
+    >
+      <p>
+        Die Löschung ist endgültig. Wählen Sie genau eine Variante und prüfen
+        Sie anschließend die Auswirkungen, bevor Sie die Löschung bestätigen.
+      </p>
+
+      <div className="radio-list">
+        <label
+          className={
+            strategy === "delete-highlights"
+              ? "radio-card radio-card--selected"
+              : "radio-card"
+          }
+        >
+          <input
+            type="radio"
+            name="member-delete-strategy"
+            value="delete-highlights"
+            checked={strategy === "delete-highlights"}
+            onChange={() => setStrategy("delete-highlights")}
+          />
+          <span>
+            <strong>Mitglied und alle Highlights löschen</strong>
+            <span className="radio-card__hint">
+              Das Mitglied sowie alle Highlights, an denen es als Werfer
+              beteiligt ist, werden endgültig gelöscht. Betroffene
+              Doppel-Shortlegs werden als ganzes Ereignis entfernt.
+            </span>
+          </span>
+        </label>
+
+        <label
+          className={
+            strategy === "keep-highlights"
+              ? "radio-card radio-card--selected"
+              : "radio-card"
+          }
+        >
+          <input
+            type="radio"
+            name="member-delete-strategy"
+            value="keep-highlights"
+            checked={strategy === "keep-highlights"}
+            onChange={() => setStrategy("keep-highlights")}
+          />
+          <span>
+            <strong>Mitglied löschen, Highlights behalten</strong>
+            <span className="radio-card__hint">
+              Das Mitglied wird gelöscht. Seine Highlights bleiben mit dem
+              historischen Werfernamen erhalten, damit vergangene Spieltage
+              nachvollziehbar bleiben.
+            </span>
+          </span>
+        </label>
+      </div>
+
+      {preview ? (
+        <div className="summary">
+          <h3>Auswirkung der Löschung</h3>
+          <dl className="summary-grid">
+            <div>
+              <dt>Betroffene Highlights</dt>
+              <dd>{affectedHighlightCount}</dd>
+            </div>
+            <div>
+              <dt>Betroffene Spieltage</dt>
+              <dd>
+                {affectedGameDays.length === 0
+                  ? "keine"
+                  : affectedGameDays.join(", ")}
+              </dd>
+            </div>
+            <div>
+              <dt>Betroffene Doppel-Shortlegs</dt>
+              <dd>{affectedDoubleShortlegCount}</dd>
+            </div>
+            <div>
+              <dt>Kasse gesamt</dt>
+              <dd>
+                {formatEuro(preview.beforeTotalCents)} →{" "}
+                {formatEuro(preview.afterTotalCents)}{" "}
+                <span className="summary-delta">
+                  ({formatDelta(preview.totalDeltaCents)})
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>Soll des Mitglieds</dt>
+              <dd>
+                {formatEuro(preview.memberBeforeCents)} →{" "}
+                {formatEuro(preview.memberAfterCents)}{" "}
+                <span className="summary-delta">
+                  ({formatDelta(preview.memberDeltaCents)})
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>Verbleibende Mitglieder</dt>
+              <dd>{remainingMemberCount}</dd>
+            </div>
+          </dl>
+
+          {strategy === "delete-highlights" ? (
+            <p className="muted">
+              {affectedHighlightCount === 0
+                ? "Es werden keine Highlights gelöscht."
+                : affectedHighlightCount === 1
+                  ? "1 Highlight wird endgültig gelöscht."
+                  : `${affectedHighlightCount} Highlights werden endgültig gelöscht.`}
+            </p>
+          ) : (
+            <p className="muted">
+              {affectedHighlightCount === 0
+                ? "Es bleiben keine Highlights des Mitglieds zurück."
+                : affectedHighlightCount === 1
+                  ? `1 Highlight bleibt mit dem historischen Werfernamen „${member.displayName}“ erhalten.`
+                  : `${affectedHighlightCount} Highlights bleiben mit dem historischen Werfernamen „${member.displayName}“ erhalten.`}
+              {preview.detachedThrowerCount > 0
+                ? preview.detachedThrowerCount === 1
+                  ? " 1 Werferzuordnung wird vom Mitglied gelöst."
+                  : ` ${preview.detachedThrowerCount} Werferzuordnungen werden vom Mitglied gelöst.`
+                : ""}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="muted">
+          Bitte wählen Sie eine Variante, um die Auswirkungen zu sehen.
+        </p>
+      )}
+
+      {preview?.afterIncomplete ? (
+        <p className="notice notice--warning" role="status">
+          Nach der Löschung können einzelne verbleibende Highlights keiner
+          gültigen Preisregel mehr zugeordnet werden. Betroffene Summen werden
+          als unvollständig gekennzeichnet.
+        </p>
+      ) : null}
 
       {error ? (
         <p className="form-error" role="alert">

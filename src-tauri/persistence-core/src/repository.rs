@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::error::PersistenceError;
 use crate::model::{
@@ -132,7 +132,9 @@ pub fn load_season(connection: &Connection) -> Result<SeasonSnapshot, Persistenc
     let mut highlights = {
         let mut statement = connection.prepare(
             "SELECT id, game_day_id, category, numeric_value, rule_id,
-                    event_type, created_at, updated_at
+                    event_type, retained_price_per_payer_cents, retained_rule_id,
+                    retained_range_min, retained_range_max, retained_category,
+                    retained_at, created_at, updated_at
              FROM highlight_event ORDER BY id",
         )?;
         let rows = statement
@@ -145,8 +147,14 @@ pub fn load_season(connection: &Connection) -> Result<SeasonSnapshot, Persistenc
                     rule_id: row.get(4)?,
                     event_type: row.get(5)?,
                     throwers: Vec::new(),
-                    created_at: row.get(6)?,
-                    updated_at: row.get(7)?,
+                    retained_price_per_payer_cents: row.get(6)?,
+                    retained_rule_id: row.get(7)?,
+                    retained_range_min: row.get(8)?,
+                    retained_range_max: row.get(9)?,
+                    retained_category: row.get(10)?,
+                    retained_at: row.get(11)?,
+                    created_at: row.get(12)?,
+                    updated_at: row.get(13)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -315,8 +323,10 @@ pub fn replace_season(
         transaction.execute(
             "INSERT INTO highlight_event
                 (id, game_day_id, category, numeric_value, rule_id,
-                 event_type, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 event_type, retained_price_per_payer_cents, retained_rule_id,
+                 retained_range_min, retained_range_max, retained_category,
+                 retained_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 highlight.id,
                 highlight.game_day_id,
@@ -324,6 +334,12 @@ pub fn replace_season(
                 highlight.numeric_value,
                 highlight.rule_id,
                 highlight.event_type,
+                highlight.retained_price_per_payer_cents,
+                highlight.retained_rule_id,
+                highlight.retained_range_min,
+                highlight.retained_range_max,
+                highlight.retained_category,
+                highlight.retained_at,
                 highlight.created_at,
                 highlight.updated_at
             ],
@@ -403,7 +419,10 @@ pub fn delete_game_day(
 /// - `keep-highlights`: Die Regel wird gelöscht; der Fremdschlüssel setzt
 ///   `rule_id` automatisch auf `NULL`. Anschließend werden die von der
 ///   Anwendung berechneten Neu-Zuordnungen in derselben Transaktion
-///   geschrieben.
+///   geschrieben. Beibehaltene Preise werden dabei ausdrücklich geleert.
+/// - `keep-prices`: Wie `keep-highlights`, jedoch schreiben die
+///   Neu-Zuordnungen die von der Anwendung gelieferte Preis-Momentaufnahme
+///   (`retained*`) mit. Die Regel selbst wird gelöscht.
 pub fn delete_price_rule(
     connection: &mut Connection,
     rule_id: i64,
@@ -442,21 +461,10 @@ pub fn delete_price_rule(
             transaction.execute("DELETE FROM highlight_rule WHERE id = ?1", [rule_id])?;
             affected.clone()
         }
-        RuleDeletionStrategy::KeepHighlights => {
+        RuleDeletionStrategy::KeepHighlights | RuleDeletionStrategy::KeepPrices => {
             // ON DELETE SET NULL setzt rule_id der betroffenen Highlights.
             transaction.execute("DELETE FROM highlight_rule WHERE id = ?1", [rule_id])?;
-            for reassignment in reassignments {
-                let changed = transaction.execute(
-                    "UPDATE highlight_event SET rule_id = ?1 WHERE id = ?2",
-                    params![reassignment.rule_id, reassignment.highlight_id],
-                )?;
-                if changed == 0 {
-                    return Err(PersistenceError::NotFound(format!(
-                        "Das Highlight mit der ID {} wurde nicht gefunden.",
-                        reassignment.highlight_id
-                    )));
-                }
-            }
+            apply_reassignments(&transaction, reassignments)?;
             Vec::new()
         }
     };
@@ -469,17 +477,35 @@ pub fn delete_price_rule(
     })
 }
 
-/// Persistiert eine von der Domain berechnete Massen-Neuberechnung in einer
-/// einzigen Transaktion.
-pub fn apply_rule_assignments(
-    connection: &mut Connection,
+/// Schreibt Neu-Zuordnungen inklusive einer eventuell vorhandenen
+/// Preis-Momentaufnahme. Nicht gesetzte `retained*`-Werte werden als `NULL`
+/// geschrieben; dadurch beendet jede vollständige Neuberechnung eine frühere
+/// Beibehaltung zuverlässig.
+fn apply_reassignments(
+    transaction: &Transaction<'_>,
     reassignments: &[RuleReassignment],
 ) -> Result<(), PersistenceError> {
-    let transaction = connection.transaction()?;
     for reassignment in reassignments {
         let changed = transaction.execute(
-            "UPDATE highlight_event SET rule_id = ?1 WHERE id = ?2",
-            params![reassignment.rule_id, reassignment.highlight_id],
+            "UPDATE highlight_event
+                SET rule_id = ?1,
+                    retained_price_per_payer_cents = ?2,
+                    retained_rule_id = ?3,
+                    retained_range_min = ?4,
+                    retained_range_max = ?5,
+                    retained_category = ?6,
+                    retained_at = ?7
+              WHERE id = ?8",
+            params![
+                reassignment.rule_id,
+                reassignment.retained_price_per_payer_cents,
+                reassignment.retained_rule_id,
+                reassignment.retained_range_min,
+                reassignment.retained_range_max,
+                reassignment.retained_category,
+                reassignment.retained_at,
+                reassignment.highlight_id
+            ],
         )?;
         if changed == 0 {
             return Err(PersistenceError::NotFound(format!(
@@ -488,6 +514,17 @@ pub fn apply_rule_assignments(
             )));
         }
     }
+    Ok(())
+}
+
+/// Persistiert eine von der Domain berechnete Massen-Neuberechnung in einer
+/// einzigen Transaktion.
+pub fn apply_rule_assignments(
+    connection: &mut Connection,
+    reassignments: &[RuleReassignment],
+) -> Result<(), PersistenceError> {
+    let transaction = connection.transaction()?;
+    apply_reassignments(&transaction, reassignments)?;
     transaction.commit()?;
     Ok(())
 }

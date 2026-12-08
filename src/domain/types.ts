@@ -98,7 +98,12 @@ export interface PriceRule {
 }
 
 export interface Thrower {
-  memberId: number;
+  /**
+   * Aktueller Mitgliedsbezug. Nach dem endgültigen Löschen eines Mitglieds
+   * bleibt der historische Werfer mit `null` erhalten; der Anzeigename steht
+   * weiterhin in `displayNameSnapshot`.
+   */
+  memberId: number | null;
   throwerOrder: 1 | 2;
   /** Historischer Anzeigename zum Zeitpunkt der Werferauswahl. */
   displayNameSnapshot: string;
@@ -106,7 +111,12 @@ export interface Thrower {
 
 /**
  * Ein einzelnes Highlight-Ereignis.
- * Speichert bewusst keinen Preis, sondern nur die aktuell zugeordnete Regel.
+ *
+ * Regulär wird kein Preis gespeichert, sondern nur die aktuell zugeordnete
+ * Regel. Für eine bewusst gewählte Übergangsphase kann ein Highlight jedoch
+ * seine bisherige Preiszuordnung und seinen bisherigen Preis in Cent
+ * beibehalten. Diese `retained*`-Felder sind eine temporäre Ausnahme und
+ * werden bei einer vollständigen Neuberechnung wieder entfernt.
  */
 export interface HighlightEvent {
   id: number;
@@ -116,6 +126,15 @@ export interface HighlightEvent {
   ruleId: number | null;
   eventType: EventType;
   throwers: Thrower[];
+  /** Beibehaltener Preis pro beitragspflichtiger Person in Cent. */
+  retainedPricePerPayerCents?: Cents | null;
+  /** Bisherige Preisregel; darf auf eine bereits gelöschte Regel verweisen. */
+  retainedRuleId?: number | null;
+  retainedRangeMin?: number | null;
+  retainedRangeMax?: number | null;
+  retainedCategory?: Category | null;
+  /** Zeitpunkt, zu dem der Preis beibehalten wurde (ISO 8601). */
+  retainedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -7,8 +7,11 @@
  */
 import {
   applyRuleDeletion,
+  deleteMember,
   DomainError,
+  type Category,
   type DoubleBillingMode,
+  type MemberDeletionStrategy,
   type RuleDeletionStrategy,
   type Season
 } from "../domain";
@@ -47,9 +50,23 @@ export interface CreateProfileRequest {
   overwrite?: boolean;
 }
 
+/**
+ * Neu-Zuordnung eines Highlights nach einer Regel-Löschung.
+ *
+ * Die optionalen `retained*`-Felder transportieren eine bewusst beibehaltene
+ * Preis-Momentaufnahme (`keep-prices`). Bei `keep-highlights` werden sie
+ * ausdrücklich auf `null` gesetzt, damit eine zuvor bestehende Beibehaltung
+ * zuverlässig beendet wird.
+ */
 export interface RuleReassignment {
   highlightId: number;
   ruleId: number | null;
+  retainedPricePerPayerCents?: number | null;
+  retainedRuleId?: number | null;
+  retainedRangeMin?: number | null;
+  retainedRangeMax?: number | null;
+  retainedCategory?: Category | null;
+  retainedAt?: string | null;
 }
 
 export interface DeletePriceRuleRequest {
@@ -221,7 +238,14 @@ export class ProfileSession {
       .filter((highlight) => affected.has(highlight.id))
       .map((highlight) => ({
         highlightId: highlight.id,
-        ruleId: highlight.ruleId
+        ruleId: highlight.ruleId,
+        retainedPricePerPayerCents:
+          highlight.retainedPricePerPayerCents ?? null,
+        retainedRuleId: highlight.retainedRuleId ?? null,
+        retainedRangeMin: highlight.retainedRangeMin ?? null,
+        retainedRangeMax: highlight.retainedRangeMax ?? null,
+        retainedCategory: highlight.retainedCategory ?? null,
+        retainedAt: highlight.retainedAt ?? null
       }));
 
     await this.gateway.deletePriceRule({
@@ -232,6 +256,21 @@ export class ProfileSession {
     });
 
     return this.reload();
+  }
+
+  /**
+   * Löscht ein Mitglied über die Domain-Logik aus WP4. Der vollständige neue
+   * Saisonstand wird über den bestehenden, transaktionalen Speicherpfad
+   * persistiert. Schlägt das Speichern fehl, bleibt der bisherige Stand
+   * unverändert.
+   */
+  async deleteMember(
+    memberId: number,
+    strategy: MemberDeletionStrategy
+  ): Promise<Season> {
+    return this.update((season) =>
+      deleteMember(season, memberId, strategy)
+    );
   }
 
   async close(): Promise<void> {

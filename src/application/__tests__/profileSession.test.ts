@@ -4,6 +4,7 @@ import {
   addMember,
   addPriceRule,
   addSingleHighlight,
+  applyRuleDeletion,
   createSeason,
   createTeamProfile,
   type Season
@@ -64,6 +65,7 @@ class MemoryGateway implements ProfileGateway {
   info: ProfileInfo;
   closed = false;
   failSave = false;
+  failDeletePriceRule = false;
   saved: Season[] = [];
   deleteGameDayCalls: number[] = [];
   deletePriceRuleCalls: DeletePriceRuleRequest[] = [];
@@ -140,47 +142,24 @@ class MemoryGateway implements ProfileGateway {
     request: DeletePriceRuleRequest
   ): Promise<RuleDeletionOutcome> {
     this.deletePriceRuleCalls.push(request);
-    const affected = new Set(request.affectedHighlightIds);
-
-    if (request.strategy === "delete-highlights") {
-      this.season = {
-        ...this.season,
-        priceRules: this.season.priceRules.filter(
-          (rule) => rule.id !== request.ruleId
-        ),
-        highlights: this.season.highlights.filter(
-          (highlight) => !affected.has(highlight.id)
-        )
-      };
-      return {
-        affectedHighlightIds: request.affectedHighlightIds,
-        deletedHighlightIds: request.affectedHighlightIds
-      };
+    if (this.failDeletePriceRule) {
+      throw new Error("Löschen fehlgeschlagen");
     }
 
-    const reassignments = new Map(
-      request.reassignments.map((entry) => [entry.highlightId, entry.ruleId])
+    const result = applyRuleDeletion(
+      this.season.priceRules,
+      this.season.highlights,
+      request.ruleId,
+      request.strategy
     );
     this.season = {
       ...this.season,
-      priceRules: this.season.priceRules.filter(
-        (rule) => rule.id !== request.ruleId
-      ),
-      highlights: this.season.highlights.map((highlight) => {
-        if (reassignments.has(highlight.id)) {
-          return {
-            ...highlight,
-            ruleId: reassignments.get(highlight.id) ?? null
-          };
-        }
-        return highlight.ruleId === request.ruleId
-          ? { ...highlight, ruleId: null }
-          : highlight;
-      })
+      priceRules: result.rules,
+      highlights: result.highlights
     };
     return {
-      affectedHighlightIds: request.affectedHighlightIds,
-      deletedHighlightIds: []
+      affectedHighlightIds: result.affectedHighlightIds,
+      deletedHighlightIds: result.deletedHighlightIds
     };
   }
 }
@@ -250,11 +229,110 @@ describe("ProfileSession", () => {
     expect(gateway.deletePriceRuleCalls).toHaveLength(1);
     expect(gateway.deletePriceRuleCalls[0].affectedHighlightIds).toEqual([1]);
     expect(gateway.deletePriceRuleCalls[0].reassignments).toEqual([
-      { highlightId: 1, ruleId: null }
+      {
+        highlightId: 1,
+        ruleId: null,
+        retainedPricePerPayerCents: null,
+        retainedRuleId: null,
+        retainedRangeMin: null,
+        retainedRangeMax: null,
+        retainedCategory: null,
+        retainedAt: null
+      }
     ]);
     expect(next.priceRules).toHaveLength(0);
     expect(next.highlights).toHaveLength(1);
     expect(next.highlights[0].ruleId).toBeNull();
+  });
+
+  it("löscht eine Regel und persistiert beibehaltene Preise", async () => {
+    const gateway = new MemoryGateway();
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+
+    const next = await session.deletePriceRule(1, "keep-prices");
+
+    const request = gateway.deletePriceRuleCalls[0];
+    expect(request.strategy).toBe("keep-prices");
+    expect(request.reassignments).toHaveLength(1);
+    expect(request.reassignments[0]).toMatchObject({
+      highlightId: 1,
+      ruleId: null,
+      retainedPricePerPayerCents: 50,
+      retainedRuleId: 1,
+      retainedRangeMin: 15,
+      retainedRangeMax: 17,
+      retainedCategory: "shortleg"
+    });
+    expect(request.reassignments[0].retainedAt).toEqual(expect.any(String));
+
+    expect(next.priceRules).toHaveLength(0);
+    expect(next.highlights).toHaveLength(1);
+    expect(next.highlights[0].ruleId).toBeNull();
+    expect(next.highlights[0].retainedPricePerPayerCents).toBe(50);
+    expect(next.highlights[0].retainedRuleId).toBe(1);
+  });
+
+  it("behält bei fehlgeschlagener Regel-Löschung den alten Stand", async () => {
+    const gateway = new MemoryGateway();
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const before = session.season;
+    gateway.failDeletePriceRule = true;
+
+    await expect(
+      session.deletePriceRule(1, "keep-prices")
+    ).rejects.toThrow("Löschen fehlgeschlagen");
+
+    expect(session.season).toBe(before);
+    expect(gateway.season).toBe(before);
+  });
+
+  it("löscht ein Mitglied und behält Highlights samt historischem Namen", async () => {
+    const gateway = new MemoryGateway();
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+
+    const next = await session.deleteMember(1, "keep-highlights");
+
+    expect(next.members.map((member) => member.id)).toEqual([2]);
+    expect(
+      next.gameDayMembers.every((snapshot) => snapshot.memberId !== 1)
+    ).toBe(true);
+    expect(next.highlights).toHaveLength(1);
+    expect(next.highlights[0].throwers[0]).toMatchObject({
+      memberId: null,
+      displayNameSnapshot: "Alice"
+    });
+    expect(gateway.saved).toHaveLength(1);
+    expect(gateway.saved[0]).toBe(next);
+    expect(session.season).toBe(next);
+  });
+
+  it("löscht ein Mitglied samt beteiligter Highlights", async () => {
+    const gateway = new MemoryGateway();
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+
+    const next = await session.deleteMember(1, "delete-highlights");
+
+    expect(next.members.map((member) => member.id)).toEqual([2]);
+    expect(
+      next.gameDayMembers.every((snapshot) => snapshot.memberId !== 1)
+    ).toBe(true);
+    expect(next.highlights).toHaveLength(0);
+    expect(gateway.saved).toHaveLength(1);
+  });
+
+  it("behält bei fehlgeschlagenem Speichern der Mitgliedslöschung den alten Stand", async () => {
+    const gateway = new MemoryGateway();
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const before = session.season;
+    gateway.failSave = true;
+
+    await expect(
+      session.deleteMember(1, "keep-highlights")
+    ).rejects.toThrow("Speichern fehlgeschlagen");
+
+    expect(session.season).toBe(before);
+    expect(gateway.season).toBe(before);
+    expect(gateway.saved).toHaveLength(0);
   });
 
   it("wechselt und schließt Profile über den Gateway", async () => {

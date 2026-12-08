@@ -12,7 +12,7 @@ pub const APPLICATION_ID: &str = "de.highlightkasse.hkc";
 pub const SQLITE_APPLICATION_ID: i64 = 0x484B_4331;
 
 /// Aktuelle Schema-Version.
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE app_meta (
@@ -110,5 +110,53 @@ PRAGMA application_id = 1212891953;
 PRAGMA user_version = 1;
 "#;
 
+/// Schema-Version 2:
+///
+/// - Werfer dürfen nach dem Löschen eines Mitglieds ohne Mitgliedsbezug
+///   bestehen bleiben (`member_id` wird optional). Der historische
+///   Namens-Snapshot bleibt unverändert erhalten.
+/// - Ein Highlight kann die zum Zeitpunkt der Erfassung gültige
+///   Preiszuordnung und den Preis in Cent als Momentaufnahme behalten. Diese
+///   Felder sind bewusst unabhängig von `highlight_rule`, damit sie auch nach
+///   dem Löschen der ursprünglichen Regel weiter gelten.
+const MIGRATION_V2: &str = r#"
+ALTER TABLE highlight_event
+    ADD COLUMN retained_price_per_payer_cents INTEGER
+        CHECK (retained_price_per_payer_cents IS NULL OR retained_price_per_payer_cents >= 0);
+ALTER TABLE highlight_event
+    ADD COLUMN retained_rule_id INTEGER;
+ALTER TABLE highlight_event
+    ADD COLUMN retained_range_min INTEGER;
+ALTER TABLE highlight_event
+    ADD COLUMN retained_range_max INTEGER;
+ALTER TABLE highlight_event
+    ADD COLUMN retained_category TEXT
+        CHECK (retained_category IS NULL OR retained_category IN ('highscore', 'highfinish', 'shortleg'));
+ALTER TABLE highlight_event
+    ADD COLUMN retained_at TEXT;
+
+CREATE TABLE highlight_event_thrower_v2 (
+    highlight_event_id     INTEGER NOT NULL REFERENCES highlight_event(id) ON DELETE CASCADE,
+    member_id              INTEGER          REFERENCES member(id),
+    thrower_order          INTEGER NOT NULL CHECK (thrower_order IN (1, 2)),
+    display_name_snapshot  TEXT    NOT NULL CHECK (length(trim(display_name_snapshot)) > 0),
+    PRIMARY KEY (highlight_event_id, thrower_order),
+    UNIQUE (highlight_event_id, member_id)
+);
+
+INSERT INTO highlight_event_thrower_v2
+    (highlight_event_id, member_id, thrower_order, display_name_snapshot)
+SELECT highlight_event_id, member_id, thrower_order, display_name_snapshot
+FROM highlight_event_thrower;
+
+DROP TABLE highlight_event_thrower;
+
+ALTER TABLE highlight_event_thrower_v2 RENAME TO highlight_event_thrower;
+
+CREATE INDEX idx_highlight_event_thrower_member ON highlight_event_thrower(member_id);
+
+PRAGMA user_version = 2;
+"#;
+
 /// Vorwärts-Migrationen als (Zielversion, SQL).
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_V1)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_V1), (2, MIGRATION_V2)];

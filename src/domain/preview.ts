@@ -6,17 +6,22 @@ import {
   type RuleAmount
 } from "./billing";
 import {
+  applyMemberDeletion,
+  type MemberDeletionStrategy
+} from "./memberDeletion";
+import {
+  applyPriceRuleActivation,
+  applyPriceRuleUpdate,
+  applyRuleDeletion,
   assignRuleForNewHighlight,
-  rangeContains,
   reassignHighlightRule,
   type PriceRulePatch,
+  type RuleChangeStrategy,
   type RuleDeletionStrategy
 } from "./priceRules";
 import {
   archiveMember,
-  deletePriceRule,
-  setGameDayDoubleBillingMode,
-  updatePriceRule
+  setGameDayDoubleBillingMode
 } from "./season";
 import type {
   ArchiveOption,
@@ -57,14 +62,16 @@ function sortedUnique(values: readonly number[]): number[] {
   return [...new Set(values)].sort((a, b) => a - b);
 }
 
-function getRuleOrThrow(season: Season, ruleId: number) {
-  const rule = season.priceRules.find((candidate) => candidate.id === ruleId);
-  if (!rule) {
-    throw new DomainError("NOT_FOUND", "Die Preisregel wurde nicht gefunden.", {
-      ruleId
-    });
-  }
-  return rule;
+function gameDayIdsForHighlights(
+  season: Season,
+  highlightIds: readonly number[]
+): number[] {
+  const ids = new Set(highlightIds);
+  return sortedUnique(
+    season.highlights
+      .filter((highlight) => ids.has(highlight.id))
+      .map((highlight) => highlight.gameDayId)
+  );
 }
 
 export interface MemberArchivePreview {
@@ -133,43 +140,128 @@ export function previewMemberArchive(
   };
 }
 
+export interface MemberDeletionPreview {
+  strategy: MemberDeletionStrategy;
+  /** Highlights, an denen das Mitglied als Werfer beteiligt war. */
+  affectedHighlightIds: number[];
+  /** Nur bei `delete-highlights` gefüllt. */
+  deletedHighlightIds: number[];
+  affectedGameDayIds: number[];
+  beforeTotalCents: number;
+  afterTotalCents: number;
+  totalDeltaCents: number;
+  memberBeforeCents: number;
+  memberAfterCents: number;
+  memberDeltaCents: number;
+  beforeIncomplete: boolean;
+  afterIncomplete: boolean;
+  removedSnapshotCount: number;
+  detachedThrowerCount: number;
+}
+
+/**
+ * Zeigt vor der endgültigen Mitgliedslöschung die Auswirkungen der gewählten
+ * Variante. Die Vorschau verwendet exakt dieselbe Kernfunktion wie die spätere
+ * Löschung, damit betroffene Highlights, Spieltage und Summen übereinstimmen.
+ */
+export function previewMemberDeletion(
+  season: Season,
+  memberId: number,
+  strategy: MemberDeletionStrategy
+): MemberDeletionPreview {
+  const before = snapshot(season);
+  const result = applyMemberDeletion(season, memberId, strategy);
+  const after = snapshot(result.season);
+
+  const memberBeforeCents = amountForMember(before.memberTotals, memberId);
+  const memberAfterCents = amountForMember(after.memberTotals, memberId);
+
+  return {
+    strategy,
+    affectedHighlightIds: sortedUnique(result.affectedHighlightIds),
+    deletedHighlightIds: sortedUnique(result.deletedHighlightIds),
+    affectedGameDayIds: sortedUnique(result.affectedGameDayIds),
+    beforeTotalCents: before.totalCents,
+    afterTotalCents: after.totalCents,
+    totalDeltaCents: after.totalCents - before.totalCents,
+    memberBeforeCents,
+    memberAfterCents,
+    memberDeltaCents: memberAfterCents - memberBeforeCents,
+    beforeIncomplete: before.incomplete,
+    afterIncomplete: after.incomplete,
+    removedSnapshotCount: result.removedSnapshotCount,
+    detachedThrowerCount: result.detachedThrowerCount
+  };
+}
+
 /**
  * Zeigt vor dem Speichern die Auswirkungen einer Preis- oder Bereichsänderung:
  * betroffene Highlights und Spieltage sowie die finanzielle Veränderung.
  *
- * Die eigentliche Neuberechnung erfolgt anschließend über `updatePriceRule`.
+ * Die Vorschau verwendet exakt dieselbe Kernfunktion wie die spätere Änderung,
+ * damit Betroffenheit und Summen der gewählten Strategie entsprechen.
  */
 export function previewPriceRuleUpdate(
   season: Season,
   ruleId: number,
-  patch: PriceRulePatch
+  patch: PriceRulePatch,
+  strategy: RuleChangeStrategy = "recalculate"
 ): PriceChangePreview {
-  const oldRule = getRuleOrThrow(season, ruleId);
-  const newRule = { ...oldRule, ...patch };
-
-  const affected = season.highlights.filter((highlight) => {
-    if (highlight.ruleId === ruleId) {
-      return true;
-    }
-    if (
-      highlight.category === oldRule.category &&
-      rangeContains(oldRule, highlight.numericValue)
-    ) {
-      return true;
-    }
-    return (
-      highlight.category === newRule.category &&
-      rangeContains(newRule, highlight.numericValue)
-    );
+  const before = snapshot(season);
+  const result = applyPriceRuleUpdate(
+    season.priceRules,
+    season.highlights,
+    ruleId,
+    patch,
+    strategy
+  );
+  const after = snapshot({
+    ...season,
+    priceRules: result.rules,
+    highlights: result.highlights
   });
 
+  return {
+    affectedHighlightIds: sortedUnique(result.affectedHighlightIds),
+    affectedGameDayIds: gameDayIdsForHighlights(
+      season,
+      result.affectedHighlightIds
+    ),
+    before,
+    after,
+    totalDeltaCents: after.totalCents - before.totalCents
+  };
+}
+
+/**
+ * Zeigt vor dem Aktivieren oder Deaktivieren die Auswirkungen auf betroffene
+ * Highlights, Spieltage und Summen.
+ */
+export function previewPriceRuleActivation(
+  season: Season,
+  ruleId: number,
+  active: boolean,
+  strategy: RuleChangeStrategy = "recalculate"
+): PriceChangePreview {
   const before = snapshot(season);
-  const after = snapshot(updatePriceRule(season, ruleId, patch));
+  const result = applyPriceRuleActivation(
+    season.priceRules,
+    season.highlights,
+    ruleId,
+    active,
+    strategy
+  );
+  const after = snapshot({
+    ...season,
+    priceRules: result.rules,
+    highlights: result.highlights
+  });
 
   return {
-    affectedHighlightIds: sortedUnique(affected.map((highlight) => highlight.id)),
-    affectedGameDayIds: sortedUnique(
-      affected.map((highlight) => highlight.gameDayId)
+    affectedHighlightIds: sortedUnique(result.affectedHighlightIds),
+    affectedGameDayIds: gameDayIdsForHighlights(
+      season,
+      result.affectedHighlightIds
     ),
     before,
     after,
@@ -186,22 +278,24 @@ export function previewPriceRuleDeletion(
   ruleId: number,
   strategy: RuleDeletionStrategy
 ): PriceChangePreview {
-  const rule = getRuleOrThrow(season, ruleId);
-
-  const affected = season.highlights.filter(
-    (highlight) =>
-      highlight.ruleId === ruleId ||
-      (highlight.category === rule.category &&
-        rangeContains(rule, highlight.numericValue))
-  );
-
   const before = snapshot(season);
-  const after = snapshot(deletePriceRule(season, ruleId, strategy));
+  const result = applyRuleDeletion(
+    season.priceRules,
+    season.highlights,
+    ruleId,
+    strategy
+  );
+  const after = snapshot({
+    ...season,
+    priceRules: result.rules,
+    highlights: result.highlights
+  });
 
   return {
-    affectedHighlightIds: sortedUnique(affected.map((highlight) => highlight.id)),
-    affectedGameDayIds: sortedUnique(
-      affected.map((highlight) => highlight.gameDayId)
+    affectedHighlightIds: sortedUnique(result.affectedHighlightIds),
+    affectedGameDayIds: gameDayIdsForHighlights(
+      season,
+      result.affectedHighlightIds
     ),
     before,
     after,

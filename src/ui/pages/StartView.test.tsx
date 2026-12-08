@@ -28,6 +28,16 @@ function renderStart(
 }
 
 describe("StartView", () => {
+  it("zeigt Haupttitel und Untertitel der Startansicht", () => {
+    renderStart();
+
+    expect(screen.getByText("Highlightkasse")).toHaveClass("brand__name");
+    expect(screen.getByText("Premium App")).toHaveClass("brand__subtitle");
+    expect(
+      screen.queryByText("Darts-Highlightkasse für eine Liga-Saison")
+    ).not.toBeInTheDocument();
+  });
+
   it("zeigt beide Profil-Einstiege", () => {
     renderStart();
 

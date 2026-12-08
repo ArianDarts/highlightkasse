@@ -208,6 +208,8 @@ pub enum RuleDeletionStrategy {
     DeleteHighlights,
     #[serde(rename = "keep-highlights")]
     KeepHighlights,
+    #[serde(rename = "keep-prices")]
+    KeepPrices,
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +292,9 @@ pub struct PriceRule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Thrower {
-    pub member_id: i64,
+    /// `None`, wenn das zugehörige Mitglied gelöscht wurde. Der historische
+    /// Name bleibt über `display_name_snapshot` erhalten.
+    pub member_id: Option<i64>,
     pub thrower_order: i64,
     pub display_name_snapshot: String,
 }
@@ -306,6 +310,20 @@ pub struct HighlightEvent {
     pub event_type: EventType,
     #[serde(default)]
     pub throwers: Vec<Thrower>,
+    /// Beibehaltene Preiszuordnung und Preis in Cent. Diese Werte bleiben
+    /// gültig, wenn die ursprüngliche Regel später geändert oder gelöscht wird.
+    #[serde(default)]
+    pub retained_price_per_payer_cents: Option<i64>,
+    #[serde(default)]
+    pub retained_rule_id: Option<i64>,
+    #[serde(default)]
+    pub retained_range_min: Option<i64>,
+    #[serde(default)]
+    pub retained_range_max: Option<i64>,
+    #[serde(default)]
+    pub retained_category: Option<Category>,
+    #[serde(default)]
+    pub retained_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -341,6 +359,21 @@ pub struct ProfileInfo {
 pub struct RuleReassignment {
     pub highlight_id: i64,
     pub rule_id: Option<i64>,
+    /// Beibehaltene Preis-Momentaufnahme (`keep-prices`). Bei
+    /// `keep-highlights` bleiben die Felder leer und werden als `NULL`
+    /// geschrieben.
+    #[serde(default)]
+    pub retained_price_per_payer_cents: Option<i64>,
+    #[serde(default)]
+    pub retained_rule_id: Option<i64>,
+    #[serde(default)]
+    pub retained_range_min: Option<i64>,
+    #[serde(default)]
+    pub retained_range_max: Option<i64>,
+    #[serde(default)]
+    pub retained_category: Option<Category>,
+    #[serde(default)]
+    pub retained_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -503,6 +536,21 @@ pub fn validate_season(season: &SeasonSnapshot) -> Result<(), PersistenceError> 
             "Nur Shortlegs dürfen als Doppel-Highlight gespeichert werden.",
         )?;
 
+        if let Some(price) = highlight.retained_price_per_payer_cents {
+            require(price >= 0, "Beibehaltene Preise dürfen nicht negativ sein.")?;
+        }
+        if let (Some(min), Some(max)) = (highlight.retained_range_min, highlight.retained_range_max)
+        {
+            require(
+                min >= 0,
+                "Beibehaltene Regel-Untergrenzen dürfen nicht negativ sein.",
+            )?;
+            require(
+                max >= min,
+                "Die beibehaltene Regel-Obergrenze darf nicht kleiner als die Untergrenze sein.",
+            )?;
+        }
+
         let expected = match highlight.event_type {
             EventType::Single => 1,
             EventType::Double => 2,
@@ -518,20 +566,22 @@ pub fn validate_season(season: &SeasonSnapshot) -> Result<(), PersistenceError> 
         let mut thrower_members = HashSet::new();
         let mut thrower_orders = HashSet::new();
         for thrower in &highlight.throwers {
-            require(
-                member_ids.contains(&thrower.member_id),
-                format!(
-                    "Das Highlight {} verweist auf das unbekannte Mitglied {}.",
-                    highlight.id, thrower.member_id
-                ),
-            )?;
+            if let Some(member_id) = thrower.member_id {
+                require(
+                    member_ids.contains(&member_id),
+                    format!(
+                        "Das Highlight {} verweist auf das unbekannte Mitglied {}.",
+                        highlight.id, member_id
+                    ),
+                )?;
+                require(
+                    thrower_members.insert(member_id),
+                    "Derselbe Spieler darf nicht beide Werferpositionen belegen.",
+                )?;
+            }
             require(
                 thrower.thrower_order == 1 || thrower.thrower_order == 2,
                 "Die Werferposition muss 1 oder 2 sein.",
-            )?;
-            require(
-                thrower_members.insert(thrower.member_id),
-                "Derselbe Spieler darf nicht beide Werferpositionen belegen.",
             )?;
             require(
                 thrower_orders.insert(thrower.thrower_order),

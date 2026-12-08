@@ -1,74 +1,97 @@
-# Bekannte Einschränkungen – Version 1.0.0
+# Bekannte Einschränkungen – Version 1.1.0
 
 ## Auslieferung und Plattform
 
-1. **Kein Windows-Build in dieser Umgebung erzeugt.**
-   Der Build wurde auf Fedora vorbereitet und geprüft, aber nicht als
-   Windows-`.exe` gebaut. Ein echter Windows-Build und ein Windows-Laufzeittest
-   stehen aus. Details: `BUILD_WINDOWS.md`.
+1. **Windows-Build über GitHub Actions, kein lokaler Windows-Build.**
+   Entwicklung und Tests laufen lokal unter Fedora. Der Windows-Installer wird
+   im Workflow `.github/workflows/build.yml` auf `windows-latest` erzeugt und
+   als Artefakt `Highlightkasse-Windows-Installer` bereitgestellt. Tags `v*`
+   erzeugen zusätzlich ein GitHub-Release. Details: `BUILD_WINDOWS.md`.
 
 2. **Kein vollständiger Tauri-Build unter Fedora.**
    Die Systembibliotheken `glib-2.0`, `gtk+-3.0`, `webkit2gtk-4.1`,
    `javascriptcoregtk-4.1`, `libsoup-3.0` und `librsvg-2.0` fehlen in der
-   Build-Umgebung. Frontend, Domain, Persistenzkern und Tests laufen; der
-   native Tauri-Build wurde deshalb nicht ausgeführt.
+   lokalen Build-Umgebung. Frontend, Domain, Persistenzkern und Tests laufen;
+   der native Tauri-Build wird deshalb über Actions erzeugt.
 
-3. **Unsignierter Installer.**
+3. **Kein Windows-Laufzeittest in dieser Umgebung.**
+   Der Installer kann über Actions gebaut werden; ein Start- und
+   Bedienungstest auf einem echten Windows-10/11-System ist in der
+   Linux-Entwicklungsumgebung nicht möglich und bleibt manueller
+   Abnahmeschritt.
+
+4. **Unsignierter Installer.**
    Ohne Code-Signing-Zertifikat kann Windows SmartScreen beim ersten Start
    warnen. Die Anwendung selbst ist davon nicht betroffen.
 
-4. **Keine automatischen Updates.**
-   Version 1.0.0 enthält keinen Updater. Neue Versionen werden als Installer
-   ausgeliefert.
+5. **Keine automatischen Updates.**
+   Version 1.1.0 enthält keinen Updater. Neue Versionen werden als Installer
+   über GitHub Releases ausgeliefert.
 
-5. **WebView2 auf Windows 10.**
+6. **WebView2 auf Windows 10.**
    Der NSIS-Installer enthält die WebView2-Laufzeit offline. Auf sehr alten
    oder stark eingeschränkten Windows-10-Installationen kann die Installation
    der Laufzeit dennoch an Systemrichtlinien scheitern. Windows 11 bringt
    WebView2 regulär mit.
 
+7. **Technische Version noch 1.0.0.**
+   Die Dokumentation beschreibt den Funktionsstand 1.1.0. Die Versionsnummer
+   in `package.json`, `src-tauri/tauri.conf.json` und `src-tauri/Cargo.toml`
+   bleibt bis zur Freigabe bewusst auf `1.0.0`; Installer-Dateinamen tragen
+   daher bis zum Versionssprung `1.0.0`.
+
 ## Bedienung
 
-6. **Zuletzt verwendete Profile sind reiner Bedienkomfort.**
+8. **Zuletzt verwendete Profile sind reiner Bedienkomfort.**
    Die Liste liegt in `localStorage` und enthält nur Pfad, Anzeigename und
    Saisonbezeichnung. Sie ist keine zweite Datenbank und nicht zum Öffnen einer
    `.hkc`-Datei erforderlich. Nicht mehr vorhandene Pfade werden beim Öffnen
    aus der Liste entfernt.
 
-7. **Kein automatisches Öffnen des letzten Profils.**
+9. **Kein automatisches Öffnen des letzten Profils.**
    Beim Start erscheint immer die Profil-Startansicht. Das verhindert
    unbeabsichtigte Änderungen am falschen Profil.
 
-8. **Ein Fenster, ein Profil.**
-   Es ist immer genau eine Saison geöffnet. Paralleles Bearbeiten derselben
-   `.hkc`-Datei in mehreren Fenstern ist nicht vorgesehen.
+10. **Ein Fenster, ein Profil.**
+    Es ist immer genau eine Saison geöffnet. Paralleles Bearbeiten derselben
+    `.hkc`-Datei in mehreren Fenstern ist nicht vorgesehen.
 
-9. **Sehr große Tabellen.**
-   Tabellen sind horizontal scrollbar und werden nicht abgeschnitten. Bei
-   außergewöhnlich vielen Spalten ist Scrollen erforderlich.
+11. **Theme ist lokal, nicht Teil der Datei.**
+    Die Light-/Dark-Auswahl wird unter `highlightkasse.theme.v1` im lokalen
+    Speicher abgelegt. Sie wird nicht mit der `.hkc`-Datei weitergegeben und
+    gilt pro Rechner bzw. Browserprofil.
+
+12. **Beibehaltener Preis ist keine dauerhafte Historie.**
+    Die Preis-Beibehaltung schützt betroffene Highlights vor einer
+    unmittelbaren Neuberechnung. Eine spätere vollständige Neuberechnung kann
+    den Preis weiterhin aktualisieren. Das ist beabsichtigt.
+
+13. **Sehr große Tabellen.**
+    Tabellen sind horizontal scrollbar und werden nicht abgeschnitten. Bei
+    außergewöhnlich vielen Spalten ist Scrollen erforderlich.
 
 ## PDF
 
-10. **PDF-Übergabe an die native Schicht als Byte-Array.**
+14. **PDF-Übergabe an die native Schicht als Byte-Array.**
     Die PDF-Bytes werden über die Tauri-IPC als JSON-Zahlenarray übergeben.
     Das funktioniert zuverlässig, ist bei sehr großen PDFs aber weniger
     effizient als eine Base64- oder Binärübergabe. Die erzeugten PDFs sind
     korrekt und vollständig.
 
-11. **PDF-Layout ist auf A4 Hochformat ausgelegt.**
+15. **PDF-Layout ist auf A4 Hochformat ausgelegt.**
     Es gibt keine benutzerdefinierte Seitenausrichtung oder Papiergröße.
 
-12. **Keine PDF-Digital-signatur und keine Barrierefreiheits-Tags.**
+16. **Keine PDF-Digital-signatur und keine Barrierefreiheits-Tags.**
     Die PDFs sind normale, druckbare Dokumente ohne Signatur oder
     PDF/UA-Kennzeichnung.
 
 ## Entwicklung
 
-13. **PDF.js wird nur in Tests verwendet.**
+17. **PDF.js wird nur in Tests verwendet.**
     Die Produktionsanwendung enthält kein PDF.js. Die PDF-Erzeugung nutzt
     pdfmake mit eingebettetem Roboto-VFS und funktioniert offline.
 
-14. **Tauri-CSP ist nicht gesetzt.**
+18. **Tauri-CSP ist nicht gesetzt.**
     Die Anwendung lädt ausschließlich lokale Ressourcen und führt keine
     Netzwerkaufrufe aus. Eine verschärfte Content-Security-Policy ist eine
     sinnvolle spätere Härtung, wurde aber nicht ungetestet aktiviert.

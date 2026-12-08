@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use highlightkasse_persistence::database::create_backup;
+use highlightkasse_persistence::schema::MIGRATIONS;
 use highlightkasse_persistence::{
     ArchiveOption, Category, DoubleBillingMode, EventType, GameDay, GameDayMember, HighlightEvent,
     Member, MemberStatus, PersistenceError, PriceRule, ProfileManager, RuleDeletionStrategy,
     RuleReassignment, SeasonSnapshot, TeamProfile, Thrower, VenueType, APPLICATION_ID,
     CURRENT_SCHEMA_VERSION, SQLITE_APPLICATION_ID,
 };
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 
 const CREATED_AT: &str = "2026-09-01T10:00:00.000Z";
 const UPDATED_AT: &str = "2026-09-02T10:00:00.000Z";
@@ -90,7 +91,7 @@ fn rule(
 
 fn thrower(member_id: i64, order: i64, name: &str) -> Thrower {
     Thrower {
-        member_id,
+        member_id: Some(member_id),
         thrower_order: order,
         display_name_snapshot: name.to_string(),
     }
@@ -113,6 +114,12 @@ fn event(
         rule_id,
         event_type,
         throwers,
+        retained_price_per_payer_cents: None,
+        retained_rule_id: None,
+        retained_range_min: None,
+        retained_range_max: None,
+        retained_category: None,
+        retained_at: None,
         created_at: CREATED_AT.to_string(),
         updated_at: UPDATED_AT.to_string(),
     }
@@ -561,6 +568,12 @@ fn deleting_a_rule_and_keeping_highlights_sets_rule_to_null_and_applies_recalcul
             &[RuleReassignment {
                 highlight_id: 1,
                 rule_id: None,
+                retained_price_per_payer_cents: None,
+                retained_rule_id: None,
+                retained_range_min: None,
+                retained_range_max: None,
+                retained_category: None,
+                retained_at: None,
             }],
         )
         .unwrap();
@@ -620,6 +633,12 @@ fn deleting_a_rule_and_keeping_highlights_sets_rule_to_null_and_applies_recalcul
         .apply_rule_assignments(&[RuleReassignment {
             highlight_id: 1,
             rule_id: Some(4),
+            retained_price_per_payer_cents: None,
+            retained_rule_id: None,
+            retained_range_min: None,
+            retained_range_max: None,
+            retained_category: None,
+            retained_at: None,
         }])
         .unwrap();
     let loaded = manager.load_season().unwrap();
@@ -632,6 +651,155 @@ fn deleting_a_rule_and_keeping_highlights_sets_rule_to_null_and_applies_recalcul
             .rule_id,
         Some(4)
     );
+}
+
+// ---------------------------------------------------------------------------
+// 9b. Preisregel löschen und bisherige Preise beibehalten
+// ---------------------------------------------------------------------------
+
+#[test]
+fn deleting_a_rule_and_keeping_prices_persists_retained_snapshots() {
+    let directory = TempDirectory::new();
+    let path = directory.path("regel-preise-behalten.hkc");
+    let mut manager = create_manager();
+    manager
+        .create(
+            &path,
+            "Testmannschaft",
+            None,
+            DoubleBillingMode::ExemptBoth,
+            false,
+        )
+        .unwrap();
+    manager.save_season(&sample_season()).unwrap();
+
+    let retained_at = "2026-12-08T10:00:00.000Z".to_string();
+    let outcome = manager
+        .delete_price_rule(
+            1,
+            RuleDeletionStrategy::KeepPrices,
+            &[1, 4],
+            &[
+                RuleReassignment {
+                    highlight_id: 1,
+                    rule_id: None,
+                    retained_price_per_payer_cents: Some(100),
+                    retained_rule_id: Some(1),
+                    retained_range_min: Some(171),
+                    retained_range_max: Some(180),
+                    retained_category: Some(Category::Highscore),
+                    retained_at: Some(retained_at.clone()),
+                },
+                RuleReassignment {
+                    highlight_id: 4,
+                    rule_id: None,
+                    retained_price_per_payer_cents: Some(100),
+                    retained_rule_id: Some(1),
+                    retained_range_min: Some(171),
+                    retained_range_max: Some(180),
+                    retained_category: Some(Category::Highscore),
+                    retained_at: Some(retained_at.clone()),
+                },
+            ],
+        )
+        .unwrap();
+
+    assert_eq!(outcome.affected_highlight_ids, vec![1, 4]);
+    assert!(outcome.deleted_highlight_ids.is_empty());
+
+    let season = manager.load_season().unwrap();
+    assert!(season.price_rules.iter().all(|rule| rule.id != 1));
+    for highlight_id in [1, 4] {
+        let highlight = season
+            .highlights
+            .iter()
+            .find(|highlight| highlight.id == highlight_id)
+            .unwrap();
+        assert_eq!(highlight.rule_id, None);
+        assert_eq!(highlight.retained_price_per_payer_cents, Some(100));
+        assert_eq!(highlight.retained_rule_id, Some(1));
+        assert_eq!(highlight.retained_range_min, Some(171));
+        assert_eq!(highlight.retained_range_max, Some(180));
+        assert_eq!(highlight.retained_category, Some(Category::Highscore));
+        assert_eq!(
+            highlight.retained_at.as_deref(),
+            Some("2026-12-08T10:00:00.000Z")
+        );
+    }
+}
+
+#[test]
+fn deleting_a_rule_and_keeping_highlights_clears_existing_retained_prices() {
+    let directory = TempDirectory::new();
+    let path = directory.path("regel-behalten-clears.hkc");
+    let mut manager = create_manager();
+    manager
+        .create(
+            &path,
+            "Testmannschaft",
+            None,
+            DoubleBillingMode::ExemptBoth,
+            false,
+        )
+        .unwrap();
+
+    let mut season = sample_season();
+    let highlight = season
+        .highlights
+        .iter_mut()
+        .find(|highlight| highlight.id == 1)
+        .unwrap();
+    highlight.retained_price_per_payer_cents = Some(100);
+    highlight.retained_rule_id = Some(1);
+    highlight.retained_range_min = Some(171);
+    highlight.retained_range_max = Some(180);
+    highlight.retained_category = Some(Category::Highscore);
+    highlight.retained_at = Some("2026-12-08T10:00:00.000Z".to_string());
+    manager.save_season(&season).unwrap();
+
+    manager
+        .delete_price_rule(
+            1,
+            RuleDeletionStrategy::KeepHighlights,
+            &[1, 4],
+            &[
+                RuleReassignment {
+                    highlight_id: 1,
+                    rule_id: None,
+                    retained_price_per_payer_cents: None,
+                    retained_rule_id: None,
+                    retained_range_min: None,
+                    retained_range_max: None,
+                    retained_category: None,
+                    retained_at: None,
+                },
+                RuleReassignment {
+                    highlight_id: 4,
+                    rule_id: None,
+                    retained_price_per_payer_cents: None,
+                    retained_rule_id: None,
+                    retained_range_min: None,
+                    retained_range_max: None,
+                    retained_category: None,
+                    retained_at: None,
+                },
+            ],
+        )
+        .unwrap();
+
+    let loaded = manager.load_season().unwrap();
+    let highlight = loaded
+        .highlights
+        .iter()
+        .find(|highlight| highlight.id == 1)
+        .unwrap();
+    assert_eq!(highlight.rule_id, None);
+    assert_eq!(highlight.retained_price_per_payer_cents, None);
+    assert_eq!(highlight.retained_rule_id, None);
+    assert_eq!(highlight.retained_range_min, None);
+    assert_eq!(highlight.retained_range_max, None);
+    assert_eq!(highlight.retained_category, None);
+    assert_eq!(highlight.retained_at, None);
 }
 
 // ---------------------------------------------------------------------------
@@ -796,6 +964,12 @@ fn rule_deletion_is_atomic_when_recalculation_is_invalid() {
         &[RuleReassignment {
             highlight_id: 1,
             rule_id: Some(999),
+            retained_price_per_payer_cents: None,
+            retained_rule_id: None,
+            retained_range_min: None,
+            retained_range_max: None,
+            retained_category: None,
+            retained_at: None,
         }],
     );
     assert!(result.is_err());
@@ -863,8 +1037,230 @@ fn schema_has_no_payment_audit_status_or_price_snapshot_structures() {
             .collect::<Result<Vec<_>, _>>()
             .unwrap()
     };
+    // Preis-Momentaufnahmen sind ausschließlich über die bewusst benannten
+    // `retained_*`-Felder erlaubt; weitere Preis-Snapshot-Strukturen nicht.
     assert!(!highlight_columns
         .iter()
-        .any(|column| column.contains("price")));
+        .any(|column| { column.contains("price") && column != "retained_price_per_payer_cents" }));
     assert!(highlight_columns.iter().any(|column| column == "rule_id"));
+    for retained in [
+        "retained_price_per_payer_cents",
+        "retained_rule_id",
+        "retained_range_min",
+        "retained_range_max",
+        "retained_category",
+        "retained_at",
+    ] {
+        assert!(
+            highlight_columns.iter().any(|column| column == retained),
+            "fehlende Spalte: {retained}"
+        );
+    }
+
+    // Werfer dürfen nach dem Löschen eines Mitglieds ohne Mitgliedsbezug
+    // bestehen bleiben.
+    let thrower_columns: Vec<(String, bool)> = {
+        let mut statement = connection
+            .prepare("PRAGMA table_info(highlight_event_thrower)")
+            .unwrap();
+        statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, bool>(3)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    assert!(thrower_columns
+        .iter()
+        .any(|(name, not_null)| name == "member_id" && !not_null));
+}
+
+// ---------------------------------------------------------------------------
+// Migration von Schema 1 auf 2: Bestandsdaten, historische Werfer und
+// beibehaltene Preise
+// ---------------------------------------------------------------------------
+
+#[test]
+fn migration_from_v1_preserves_data_and_allows_detached_throwers_and_retained_prices() {
+    let directory = TempDirectory::new();
+    let path = directory.path("bestand-v1.hkc");
+
+    // Echte Schema-1-Datei mit Bestandsdaten anlegen.
+    {
+        let connection = Connection::open(&path).unwrap();
+        connection.execute_batch(MIGRATIONS[0].1).unwrap();
+        connection
+            .execute(
+                "INSERT INTO app_meta
+                    (id, application_id, schema_version, app_version, created_at)
+                 VALUES (1, ?1, 1, '1.0.0', ?2)",
+                params![APPLICATION_ID, CREATED_AT],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO team_profile
+                    (id, profile_name, season_label, currency,
+                     default_double_billing_mode, created_at, updated_at)
+                 VALUES (1, 'Altmannschaft', '2025/26', 'EUR', 'exempt_both', ?1, ?1)",
+                [CREATED_AT],
+            )
+            .unwrap();
+        for (id, name) in [(1, "Alice"), (2, "Bob")] {
+            connection
+                .execute(
+                    "INSERT INTO member
+                        (id, display_name, status, archive_option, created_at,
+                         archived_at, reactivated_at, notes)
+                     VALUES (?1, ?2, 'active', NULL, ?3, NULL, NULL, NULL)",
+                    params![id, name, CREATED_AT],
+                )
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO game_day
+                    (id, position, name, date, opponent, venue_type, start_time,
+                     note, double_billing_mode, created_at, updated_at)
+                 VALUES (1, 1, 'Spieltag 1', NULL, NULL, NULL, NULL, NULL,
+                         'exempt_both', ?1, ?1)",
+                [CREATED_AT],
+            )
+            .unwrap();
+        for (member_id, name) in [(1, "Alice"), (2, "Bob")] {
+            connection
+                .execute(
+                    "INSERT INTO game_day_member
+                        (game_day_id, member_id, is_liable, display_name_snapshot, created_at)
+                     VALUES (1, ?1, 1, ?2, ?3)",
+                    params![member_id, name, CREATED_AT],
+                )
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO highlight_rule
+                    (id, category, range_min, range_max, price_per_payer_cents,
+                     active, created_at, updated_at)
+                 VALUES (1, 'shortleg', 15, 17, 50, 1, ?1, ?1)",
+                [CREATED_AT],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO highlight_event
+                    (id, game_day_id, category, numeric_value, rule_id,
+                     event_type, created_at, updated_at)
+                 VALUES (1, 1, 'shortleg', 16, 1, 'double', ?1, ?1)",
+                [CREATED_AT],
+            )
+            .unwrap();
+        for (member_id, order, name) in [(1, 1, "Alice"), (2, 2, "Bob")] {
+            connection
+                .execute(
+                    "INSERT INTO highlight_event_thrower
+                        (highlight_event_id, member_id, thrower_order, display_name_snapshot)
+                     VALUES (1, ?1, ?2, ?3)",
+                    params![member_id, order, name],
+                )
+                .unwrap();
+        }
+    }
+
+    let mut manager = create_manager();
+    manager.open(&path).unwrap();
+
+    let migrated = manager.load_season().unwrap();
+    assert_eq!(migrated.profile.profile_name, "Altmannschaft");
+    assert_eq!(migrated.highlights.len(), 1);
+    let migrated_event = &migrated.highlights[0];
+    assert_eq!(migrated_event.throwers.len(), 2);
+    assert_eq!(migrated_event.throwers[0].member_id, Some(1));
+    assert_eq!(migrated_event.throwers[1].member_id, Some(2));
+    assert_eq!(migrated_event.retained_price_per_payer_cents, None);
+    assert_eq!(migrated_event.retained_category, None);
+
+    manager.close();
+    let connection = raw_connection(&path);
+    let schema_version: i64 = connection
+        .query_row(
+            "SELECT schema_version FROM app_meta WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(schema_version, 2);
+    let user_version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(user_version, 2);
+    drop(connection);
+
+    let backups = fs::read_dir(&directory.path)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".backup-"))
+        .count();
+    assert_eq!(backups, 1);
+
+    // Mitglied löschen, Highlights behalten: Der Werfer bleibt mit
+    // historischem Namen bestehen, verliert aber den Mitgliedsbezug.
+    manager.open(&path).unwrap();
+    let mut season = manager.load_season().unwrap();
+    season.members.retain(|member| member.id != 2);
+    season
+        .game_day_members
+        .retain(|snapshot| snapshot.member_id != 2);
+    let highlight = &mut season.highlights[0];
+    for thrower in &mut highlight.throwers {
+        if thrower.member_id == Some(2) {
+            thrower.member_id = None;
+        }
+    }
+    highlight.retained_price_per_payer_cents = Some(50);
+    highlight.retained_rule_id = Some(1);
+    highlight.retained_range_min = Some(15);
+    highlight.retained_range_max = Some(17);
+    highlight.retained_category = Some(Category::Shortleg);
+    highlight.retained_at = Some(UPDATED_AT.to_string());
+    manager.save_season(&season).unwrap();
+
+    let reloaded = manager.load_season().unwrap();
+    assert_eq!(reloaded, season);
+    let reloaded_event = &reloaded.highlights[0];
+    assert_eq!(reloaded_event.throwers[0].member_id, Some(1));
+    assert_eq!(reloaded_event.throwers[1].member_id, None);
+    assert_eq!(reloaded_event.throwers[1].display_name_snapshot, "Bob");
+    assert_eq!(reloaded_event.retained_price_per_payer_cents, Some(50));
+    assert_eq!(reloaded_event.retained_rule_id, Some(1));
+    assert_eq!(reloaded_event.retained_range_min, Some(15));
+    assert_eq!(reloaded_event.retained_range_max, Some(17));
+    assert_eq!(reloaded_event.retained_category, Some(Category::Shortleg));
+    assert_eq!(reloaded_event.retained_at.as_deref(), Some(UPDATED_AT));
+
+    // Auch zwei gelöschte Werfer (Doppel-Shortleg) bleiben erhalten.
+    let mut both_detached = reloaded.clone();
+    for thrower in &mut both_detached.highlights[0].throwers {
+        thrower.member_id = None;
+    }
+    both_detached
+        .game_day_members
+        .retain(|snapshot| snapshot.member_id != 1);
+    both_detached.members.clear();
+    manager.save_season(&both_detached).unwrap();
+    let reloaded = manager.load_season().unwrap();
+    assert_eq!(reloaded.highlights[0].throwers.len(), 2);
+    assert!(reloaded.highlights[0]
+        .throwers
+        .iter()
+        .all(|thrower| thrower.member_id.is_none()));
+    assert_eq!(
+        reloaded.highlights[0].throwers[0].display_name_snapshot,
+        "Alice"
+    );
+    assert_eq!(
+        reloaded.highlights[0].throwers[1].display_name_snapshot,
+        "Bob"
+    );
 }

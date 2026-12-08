@@ -3,6 +3,7 @@ import type { ActiveProfile } from "../../application/profile";
 import type { RecentProfileEntry } from "../../application/recentProfiles";
 import { APP_VERSION } from "../../version";
 import { Modal } from "../components/Modal";
+import { ThemeToggle } from "../components/ThemeToggle";
 
 interface StartViewProps {
   /** Legt nach der nativen Speichern-Auswahl ein Profil an. */
@@ -71,9 +72,10 @@ export function StartView({
           </span>
           <div>
             <p className="brand__name">Highlightkasse</p>
-            <p className="brand__subtitle">Darts-Highlightkasse für eine Liga-Saison</p>
+            <p className="brand__subtitle">Premium App</p>
           </div>
         </div>
+        <ThemeToggle />
       </header>
 
       <main className="start__main">

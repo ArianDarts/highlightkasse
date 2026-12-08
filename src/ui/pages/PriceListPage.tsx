@@ -1,22 +1,30 @@
 import { useState, type FormEvent } from "react";
 import {
   addPriceRule,
+  applyPriceRuleActivation,
+  applyPriceRuleUpdate,
+  applyRuleDeletion,
   calculateHighlightStatistics,
   CATEGORIES,
   CATEGORY_LABELS,
   formatEuro,
   formatRange,
   parseEuroToCents,
+  previewPriceRuleActivation,
   previewPriceRuleDeletion,
   previewPriceRuleUpdate,
+  resolveHighlightPrice,
   setPriceRuleActive,
   updatePriceRule,
   validatePriceRuleInput,
   type Category,
+  type HighlightEvent,
   type PriceChangePreview,
   type PriceRule,
   type PriceRuleInput,
   type PriceRulePatch,
+  type RuleChangeResult,
+  type RuleChangeStrategy,
   type RuleDeletionStrategy,
   type Season
 } from "../../domain";
@@ -32,19 +40,166 @@ export interface PriceListPageProps {
   ) => Promise<Season>;
 }
 
+type RuleChangeTarget =
+  | { kind: "update"; ruleId: number; patch: PriceRulePatch }
+  | { kind: "activation"; ruleId: number; active: boolean };
+
 type PriceDialog =
   | { kind: "form"; ruleId?: number }
-  | {
-      kind: "confirm-edit";
-      ruleId: number;
-      patch: PriceRulePatch;
-      preview: PriceChangePreview;
-    }
+  | { kind: "confirm-change"; change: RuleChangeTarget }
   | { kind: "delete"; ruleId: number }
   | null;
 
+function previewRuleChange(
+  season: Season,
+  change: RuleChangeTarget,
+  strategy: RuleChangeStrategy
+): PriceChangePreview {
+  return change.kind === "update"
+    ? previewPriceRuleUpdate(season, change.ruleId, change.patch, strategy)
+    : previewPriceRuleActivation(
+        season,
+        change.ruleId,
+        change.active,
+        strategy
+      );
+}
+
+function ruleChangeResult(
+  season: Season,
+  change: RuleChangeTarget,
+  strategy: RuleChangeStrategy
+): RuleChangeResult {
+  return change.kind === "update"
+    ? applyPriceRuleUpdate(
+        season.priceRules,
+        season.highlights,
+        change.ruleId,
+        change.patch,
+        strategy
+      )
+    : applyPriceRuleActivation(
+        season.priceRules,
+        season.highlights,
+        change.ruleId,
+        change.active,
+        strategy
+      );
+}
+
+function applyRuleChange(
+  season: Season,
+  change: RuleChangeTarget,
+  strategy: RuleChangeStrategy
+): Season {
+  const result = ruleChangeResult(season, change, strategy);
+  return {
+    ...season,
+    priceRules: result.rules,
+    highlights: result.highlights
+  };
+}
+
 function formatDelta(cents: number): string {
   return `${cents > 0 ? "+" : ""}${formatEuro(cents)}`;
+}
+
+function formatOptionalEuro(cents: number | null): string {
+  return cents === null ? "kein Preis" : formatEuro(cents);
+}
+
+function describePriceTransitions(
+  season: Season,
+  affectedHighlightIds: readonly number[],
+  rules: readonly PriceRule[],
+  highlights: readonly HighlightEvent[]
+): string[] {
+  const afterById = new Map(
+    highlights.map((highlight) => [highlight.id, highlight])
+  );
+  const seen = new Set<string>();
+  const transitions: string[] = [];
+
+  for (const highlightId of affectedHighlightIds) {
+    const before = season.highlights.find(
+      (highlight) => highlight.id === highlightId
+    );
+    if (!before) {
+      continue;
+    }
+
+    const after = afterById.get(highlightId) ?? null;
+    const beforePrice =
+      resolveHighlightPrice(before, season.priceRules)?.pricePerPayerCents ??
+      null;
+    const afterPrice = after
+      ? resolveHighlightPrice(after, rules)?.pricePerPayerCents ?? null
+      : null;
+
+    const label = !after
+      ? "Highlight wird gelöscht"
+      : beforePrice === afterPrice
+        ? `${formatOptionalEuro(beforePrice)} bleibt`
+        : `${formatOptionalEuro(beforePrice)} → ${formatOptionalEuro(
+            afterPrice
+          )}`;
+
+    if (!seen.has(label)) {
+      seen.add(label);
+      transitions.push(label);
+    }
+  }
+
+  return transitions;
+}
+
+function describeRuleChange(
+  rule: PriceRule,
+  change: RuleChangeTarget
+): string {
+  if (change.kind === "activation") {
+    return change.active
+      ? "Die Regel wird aktiviert."
+      : "Die Regel wird deaktiviert.";
+  }
+
+  const parts: string[] = [];
+  if (
+    change.patch.category !== undefined &&
+    change.patch.category !== rule.category
+  ) {
+    parts.push(
+      `Kategorie ${CATEGORY_LABELS[rule.category]} → ${
+        CATEGORY_LABELS[change.patch.category]
+      }`
+    );
+  }
+
+  const nextMin = change.patch.rangeMin ?? rule.rangeMin;
+  const nextMax = change.patch.rangeMax ?? rule.rangeMax;
+  if (nextMin !== rule.rangeMin || nextMax !== rule.rangeMax) {
+    parts.push(`Bereich ${formatRange(rule)} → ${nextMin}–${nextMax}`);
+  }
+
+  if (
+    change.patch.pricePerPayerCents !== undefined &&
+    change.patch.pricePerPayerCents !== rule.pricePerPayerCents
+  ) {
+    parts.push(
+      `Preis ${formatEuro(rule.pricePerPayerCents)} → ${formatEuro(
+        change.patch.pricePerPayerCents
+      )}`
+    );
+  }
+
+  if (
+    change.patch.active !== undefined &&
+    change.patch.active !== rule.active
+  ) {
+    parts.push(change.patch.active ? "Regel wird aktiviert" : "Regel wird deaktiviert");
+  }
+
+  return parts.length > 0 ? parts.join(" · ") : "Die Regel wird geändert.";
 }
 
 function gameDayNames(season: Season, gameDayIds: readonly number[]): string {
@@ -105,42 +260,59 @@ export function PriceListPage({
       active: input.active ?? true
     };
 
-    const priceOrRangeChanged =
+    const contentChanged =
       input.category !== rule.category ||
       input.rangeMin !== rule.rangeMin ||
       input.rangeMax !== rule.rangeMax ||
       input.pricePerPayerCents !== rule.pricePerPayerCents;
+    const activeChanged = patch.active !== rule.active;
 
-    if (!priceOrRangeChanged) {
+    if (!contentChanged && !activeChanged) {
       await applyUpdate((current) => updatePriceRule(current, ruleId, patch));
       setDialog(null);
       return;
     }
 
-    const preview = previewPriceRuleUpdate(season, ruleId, patch);
+    const change: RuleChangeTarget =
+      !contentChanged && activeChanged
+        ? { kind: "activation", ruleId, active: patch.active ?? true }
+        : { kind: "update", ruleId, patch };
+
+    const preview = previewRuleChange(season, change, "recalculate");
     if (preview.affectedHighlightIds.length === 0) {
-      await applyUpdate((current) => updatePriceRule(current, ruleId, patch));
+      await applyUpdate((current) => applyRuleChange(current, change, "recalculate"));
       setDialog(null);
       return;
     }
 
-    setDialog({ kind: "confirm-edit", ruleId, patch, preview });
+    setDialog({ kind: "confirm-change", change });
   };
 
-  const handleConfirmEdit = async (
-    ruleId: number,
-    patch: PriceRulePatch
+  const handleConfirmChange = async (
+    change: RuleChangeTarget,
+    strategy: RuleChangeStrategy
   ) => {
-    await applyUpdate((current) => updatePriceRule(current, ruleId, patch));
+    await applyUpdate((current) => applyRuleChange(current, change, strategy));
     setDialog(null);
   };
 
   const handleToggleActive = async (rule: PriceRule) => {
     setActionError(null);
+    const change: RuleChangeTarget = {
+      kind: "activation",
+      ruleId: rule.id,
+      active: !rule.active
+    };
+
     try {
-      await applyUpdate((current) =>
-        setPriceRuleActive(current, rule.id, !rule.active)
-      );
+      const preview = previewRuleChange(season, change, "recalculate");
+      if (preview.affectedHighlightIds.length === 0) {
+        await applyUpdate((current) =>
+          setPriceRuleActive(current, rule.id, !rule.active)
+        );
+        return;
+      }
+      setDialog({ kind: "confirm-change", change });
     } catch (error) {
       setActionError(describeError(error));
     }
@@ -168,8 +340,8 @@ export function PriceListPage({
           <h1 id="page-title">Preisliste</h1>
           <p className="muted">
             Preisregeln für Highscore, Highfinish und Shortleg pflegen.
-            Änderungen an Preis oder Wertebereich berechnen alle vorhandenen
-            Highlights neu.
+            Änderungen an Preis, Bereich oder Status können vorhandene
+            Highlights betreffen.
           </p>
         </div>
         <button
@@ -202,9 +374,11 @@ export function PriceListPage({
       ) : null}
 
       <p className="notice notice--info">
-        Jede Preis- oder Bereichsänderung berechnet alle vorhandenen Highlights
-        über alle Spieltage hinweg neu. Es gibt keine dauerhaft gespeicherten
-        Highlight-Preise.
+        Ohne tatsächlich betroffene Highlights wird eine Änderung direkt
+        gespeichert. Sind Highlights betroffen, wählen Sie zwischen einer
+        Neuberechnung und dem vorübergehenden Beibehalten der bisherigen Preise.
+        Eine spätere vollständige Neuberechnung kann beibehaltene Preise
+        weiterhin aktualisieren.
       </p>
 
       <div className="tabs" role="tablist" aria-label="Highlight-Kategorien">
@@ -325,12 +499,14 @@ export function PriceListPage({
         />
       ) : null}
 
-      {dialog?.kind === "confirm-edit" ? (
-        <ConfirmPriceChangeDialog
+      {dialog?.kind === "confirm-change" ? (
+        <ConfirmRuleChangeDialog
           season={season}
-          preview={dialog.preview}
+          change={dialog.change}
           onClose={() => setDialog(null)}
-          onConfirm={() => handleConfirmEdit(dialog.ruleId, dialog.patch)}
+          onConfirm={(strategy) =>
+            handleConfirmChange(dialog.change, strategy)
+          }
         />
       ) : null}
 
@@ -536,27 +712,47 @@ function PriceRuleFormDialog({
   );
 }
 
-interface ConfirmPriceChangeDialogProps {
+interface ConfirmRuleChangeDialogProps {
   season: Season;
-  preview: PriceChangePreview;
+  change: RuleChangeTarget;
   onClose: () => void;
-  onConfirm: () => Promise<void>;
+  onConfirm: (strategy: RuleChangeStrategy) => Promise<void>;
 }
 
-function ConfirmPriceChangeDialog({
+function ConfirmRuleChangeDialog({
   season,
-  preview,
+  change,
   onClose,
   onConfirm
-}: ConfirmPriceChangeDialogProps) {
+}: ConfirmRuleChangeDialogProps) {
+  const [strategy, setStrategy] = useState<RuleChangeStrategy>("recalculate");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const rule = season.priceRules.find(
+    (candidate) => candidate.id === change.ruleId
+  );
+  const preview = previewRuleChange(season, change, strategy);
+  const result = ruleChangeResult(season, change, strategy);
+  const transitions = describePriceTransitions(
+    season,
+    preview.affectedHighlightIds,
+    result.rules,
+    result.highlights
+  );
+  const affectedCount = preview.affectedHighlightIds.length;
+  const title =
+    change.kind === "activation"
+      ? change.active
+        ? "Auswirkung der Aktivierung"
+        : "Auswirkung der Deaktivierung"
+      : "Auswirkung der Preisänderung";
 
   const handleConfirm = async () => {
     setError(null);
     setSubmitting(true);
     try {
-      await onConfirm();
+      await onConfirm(strategy);
     } catch (caught) {
       setError(describeError(caught));
     } finally {
@@ -566,7 +762,7 @@ function ConfirmPriceChangeDialog({
 
   return (
     <Modal
-      title="Auswirkung der Preisänderung"
+      title={title}
       onClose={onClose}
       footer={
         <>
@@ -590,13 +786,74 @@ function ConfirmPriceChangeDialog({
       }
     >
       <p>
-        Die Änderung berechnet alle vorhandenen Highlights neu, auch auf
-        vergangenen Spieltagen.
+        <strong>
+          {affectedCount === 1
+            ? "1 vorhandenes Highlight ist von der Änderung betroffen."
+            : `${affectedCount} vorhandene Highlights sind von der Änderung betroffen.`}
+        </strong>{" "}
+        Bitte entscheiden Sie, ob deren Preise neu berechnet oder vorübergehend
+        beibehalten werden.
       </p>
+
+      <div className="radio-list">
+        <label
+          className={
+            strategy === "recalculate"
+              ? "radio-card radio-card--selected"
+              : "radio-card"
+          }
+        >
+          <input
+            type="radio"
+            name="change-strategy"
+            value="recalculate"
+            checked={strategy === "recalculate"}
+            onChange={() => setStrategy("recalculate")}
+          />
+          <span>
+            <strong>Alle Highlights aktualisieren</strong>
+            <span className="radio-card__hint">
+              Alle Highlights werden gegen den neuen Regelbestand neu
+              berechnet, auch auf vergangenen Spieltagen.
+            </span>
+          </span>
+        </label>
+
+        <label
+          className={
+            strategy === "retain"
+              ? "radio-card radio-card--selected"
+              : "radio-card"
+          }
+        >
+          <input
+            type="radio"
+            name="change-strategy"
+            value="retain"
+            checked={strategy === "retain"}
+            onChange={() => setStrategy("retain")}
+          />
+          <span>
+            <strong>Bisherige Preise beibehalten</strong>
+            <span className="radio-card__hint">
+              Die betroffenen Highlights behalten ihren bisherigen Preis als
+              vorübergehende Momentaufnahme. Eine spätere vollständige
+              Neuberechnung kann diese Preise weiterhin aktualisieren.
+            </span>
+          </span>
+        </label>
+      </div>
+
       <dl className="summary-grid">
+        {rule ? (
+          <div>
+            <dt>Änderung</dt>
+            <dd>{describeRuleChange(rule, change)}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>Betroffene Highlights</dt>
-          <dd>{preview.affectedHighlightIds.length}</dd>
+          <dd>{affectedCount}</dd>
         </div>
         <div>
           <dt>Betroffene Spieltage</dt>
@@ -604,6 +861,12 @@ function ConfirmPriceChangeDialog({
             {preview.affectedGameDayIds.length === 0
               ? "keine"
               : gameDayNames(season, preview.affectedGameDayIds)}
+          </dd>
+        </div>
+        <div>
+          <dt>Bisherige → neue Preise</dt>
+          <dd>
+            {transitions.length === 0 ? "keine" : transitions.join(" · ")}
           </dd>
         </div>
         <div>
@@ -652,25 +915,39 @@ function DeletePriceRuleDialog({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const deletePreview = previewPriceRuleDeletion(
-    season,
+  const previews: Record<RuleDeletionStrategy, PriceChangePreview> = {
+    "delete-highlights": previewPriceRuleDeletion(
+      season,
+      rule.id,
+      "delete-highlights"
+    ),
+    "keep-highlights": previewPriceRuleDeletion(
+      season,
+      rule.id,
+      "keep-highlights"
+    ),
+    "keep-prices": previewPriceRuleDeletion(season, rule.id, "keep-prices")
+  };
+  const preview = previews[strategy];
+  const result = applyRuleDeletion(
+    season.priceRules,
+    season.highlights,
     rule.id,
-    "delete-highlights"
+    strategy
   );
-  const keepPreview = previewPriceRuleDeletion(
+  const transitions = describePriceTransitions(
     season,
-    rule.id,
-    "keep-highlights"
+    preview.affectedHighlightIds,
+    result.rules,
+    result.highlights
   );
-  const affectedCount = deletePreview.affectedHighlightIds.length;
-  const preview =
-    strategy === "delete-highlights" ? deletePreview : keepPreview;
+  const affectedCount = preview.affectedHighlightIds.length;
 
   const handleConfirm = async () => {
     setError(null);
     setSubmitting(true);
     try {
-      await onConfirm(affectedCount === 0 ? "keep-highlights" : strategy);
+      await onConfirm(strategy);
     } catch (caught) {
       setError(describeError(caught));
     } finally {
@@ -707,78 +984,111 @@ function DeletePriceRuleDialog({
     >
       {affectedCount === 0 ? (
         <p>
-          Diese Regel ist keinen vorhandenen Highlights zugeordnet und kann
-          ohne weitere Entscheidung gelöscht werden.
+          Diese Regel ist keinen vorhandenen Highlights zugeordnet. Die
+          folgenden Varianten haben daher keine Auswirkung auf bestehende
+          Highlights.
         </p>
       ) : (
-        <>
-          <p>
-            <strong>
-              {affectedCount === 1
-                ? "1 vorhandenes Highlight fällt in den Wertebereich dieser Regel."
-                : `${affectedCount} vorhandene Highlights fallen in den Wertebereich dieser Regel.`}
-            </strong>{" "}
-            Bitte entscheiden Sie, was mit diesen Highlights geschehen soll.
-          </p>
-
-          <div className="radio-list">
-            <label
-              className={
-                strategy === "delete-highlights"
-                  ? "radio-card radio-card--selected"
-                  : "radio-card"
-              }
-            >
-              <input
-                type="radio"
-                name="delete-strategy"
-                value="delete-highlights"
-                checked={strategy === "delete-highlights"}
-                onChange={() => setStrategy("delete-highlights")}
-              />
-              <span>
-                <strong>Zugehörige Highlights ebenfalls löschen</strong>
-                <span className="radio-card__hint">
-                  Die betroffenen Highlights und ihre Werferzuordnungen werden
-                  endgültig gelöscht.
-                </span>
-              </span>
-            </label>
-
-            <label
-              className={
-                strategy === "keep-highlights"
-                  ? "radio-card radio-card--selected"
-                  : "radio-card"
-              }
-            >
-              <input
-                type="radio"
-                name="delete-strategy"
-                value="keep-highlights"
-                checked={strategy === "keep-highlights"}
-                onChange={() => setStrategy("keep-highlights")}
-              />
-              <span>
-                <strong>Zugehörige Highlights behalten</strong>
-                <span className="radio-card__hint">
-                  Die Highlights bleiben erhalten und werden neu ausgewertet.
-                  Sie werden einer anderen aktiven Regel zugeordnet oder als
-                  „keine gültige Preisregel“ markiert.
-                </span>
-              </span>
-            </label>
-          </div>
-        </>
+        <p>
+          <strong>
+            {affectedCount === 1
+              ? "1 vorhandenes Highlight fällt in den Wertebereich dieser Regel."
+              : `${affectedCount} vorhandene Highlights fallen in den Wertebereich dieser Regel.`}
+          </strong>{" "}
+          Bitte entscheiden Sie, was mit diesen Highlights geschehen soll.
+        </p>
       )}
 
+      <div className="radio-list">
+        <label
+          className={
+            strategy === "delete-highlights"
+              ? "radio-card radio-card--selected"
+              : "radio-card"
+          }
+        >
+          <input
+            type="radio"
+            name="delete-strategy"
+            value="delete-highlights"
+            checked={strategy === "delete-highlights"}
+            onChange={() => setStrategy("delete-highlights")}
+          />
+          <span>
+            <strong>Highlights löschen</strong>
+            <span className="radio-card__hint">
+              Die betroffenen Highlights und ihre Werferzuordnungen werden
+              endgültig gelöscht.
+            </span>
+          </span>
+        </label>
+
+        <label
+          className={
+            strategy === "keep-highlights"
+              ? "radio-card radio-card--selected"
+              : "radio-card"
+          }
+        >
+          <input
+            type="radio"
+            name="delete-strategy"
+            value="keep-highlights"
+            checked={strategy === "keep-highlights"}
+            onChange={() => setStrategy("keep-highlights")}
+          />
+          <span>
+            <strong>Highlights neu bewerten</strong>
+            <span className="radio-card__hint">
+              Die Highlights bleiben erhalten und werden gegen die
+              verbleibenden Regeln neu bewertet. Ohne passende Regel entfällt
+              ihr Preis.
+            </span>
+          </span>
+        </label>
+
+        <label
+          className={
+            strategy === "keep-prices"
+              ? "radio-card radio-card--selected"
+              : "radio-card"
+          }
+        >
+          <input
+            type="radio"
+            name="delete-strategy"
+            value="keep-prices"
+            checked={strategy === "keep-prices"}
+            onChange={() => setStrategy("keep-prices")}
+          />
+          <span>
+            <strong>Bisherige Preise beibehalten</strong>
+            <span className="radio-card__hint">
+              Die betroffenen Highlights behalten ihren bisherigen Preis als
+              vorübergehende Momentaufnahme. Eine spätere vollständige
+              Neuberechnung kann diese Preise weiterhin aktualisieren.
+            </span>
+          </span>
+        </label>
+      </div>
+
       <dl className="summary-grid">
+        <div>
+          <dt>Betroffene Highlights</dt>
+          <dd>{affectedCount}</dd>
+        </div>
         <div>
           <dt>Betroffene Spieltage</dt>
           <dd>
             {preview.affectedGameDayIds.length === 0
               ? "keine"
               : gameDayNames(season, preview.affectedGameDayIds)}
+          </dd>
+        </div>
+        <div>
+          <dt>Bisherige → neue Preise</dt>
+          <dd>
+            {transitions.length === 0 ? "keine" : transitions.join(" · ")}
           </dd>
         </div>
         <div>

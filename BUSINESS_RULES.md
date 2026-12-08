@@ -13,6 +13,7 @@ Dieses Dokument definiert die fachliche Wahrheit der Anwendung. Die Berechnungsl
 5. Ein Mannschaftsprofil besitzt einen Profilnamen (Pflicht) und optional eine Saisonbezeichnung.
 6. Jeder Datensatz gehört genau zu dem Profil, in dessen Datei er gespeichert ist.
 7. Die Datei ist portabel und eigenständig. Beim Öffnen werden Schema-Version und Integrität geprüft. Beschädigte oder inkompatible Dateien dürfen nicht stillschweigend überschrieben werden.
+8. Dateien der Schema-Version 1 werden beim Öffnen verlustfrei auf Schema-Version 2 migriert. Vor der Migration wird eine Sicherungskopie angelegt.
 
 ## 2. Mitglieder und Beitragspflicht
 
@@ -26,7 +27,7 @@ Dieses Dokument definiert die fachliche Wahrheit der Anwendung. Die Berechnungsl
 6. Ein Mitglied zahlt für ein eigenes Einzel-Highlight nicht; es zahlt für alle anderen Highlights nach den normalen Regeln.
 7. Ein Mitglied kann mehrere Highlights werfen. Die Befreiung wird für jedes Ereignis separat angewendet.
 8. Ein Mitglied muss nicht zwingend beitragspflichtig sein, um als Werfer ausgewählt zu werden. Beitragspflicht und Werferberechtigung sind voneinander unabhängig.
-9. Als Werfer können ausschließlich angelegte, nicht archivierte Mitglieder ausgewählt werden. Gäste können keine Highlights werfen.
+9. Als Werfer können ausschließlich angelegte, nicht archivierte und nicht gelöschte Mitglieder ausgewählt werden. Gäste können keine Highlights werfen.
 10. Mitglieder, die erst nach dem Anlegen eines Spieltags angelegt werden, dürfen bei diesem Spieltag als Werfer ausgewählt werden. Sie müssen nicht im Mitglieder-Raster des Spieltags enthalten sein.
 
 ### 2.2 Mitglieder-Snapshots pro Spieltag
@@ -41,10 +42,11 @@ Dieses Dokument definiert die fachliche Wahrheit der Anwendung. Die Berechnungsl
 8. Für Werfer, die im Beitragspflichten-Snapshot eines Spieltags enthalten sind, gilt der damalige Snapshot-Name auch in Highlight-Anzeigen.
 9. Für Werfer, die erst nach dem Anlegen des Spieltags angelegt und ausgewählt werden, wird der Name zum Zeitpunkt der Werferauswahl am Highlight gespeichert.
 10. **Ausnahme von der Unveränderlichkeit:** Die Archivierung eines Mitglieds mit Austrittsoption A verändert die Beitragspflicht in bereits angelegten Spieltagen nach den Regeln in 2.3. Bei Austrittsoption B bleiben bereits angelegte Spieltage unverändert; das Mitglied wird nur in künftig angelegten Spieltagen nicht mehr berücksichtigt.
+11. Wird ein Mitglied endgültig gelöscht, werden seine Snapshot-Einträge entfernt; seine Highlights können mit historischem Werfernamen erhalten bleiben (siehe 2.6).
 
 ### 2.3 Mitglied archivieren / Austritt
 
-1. Ein Mitglied wird beim Löschen nicht physisch aus der Datenbank entfernt. Es wird archiviert und aus der aktiven Mitgliederverwaltung entfernt.
+1. Beim **Archivieren** wird ein Mitglied nicht physisch aus der Datenbank entfernt. Es wird archiviert und aus der aktiven Mitgliederverwaltung entfernt. Die endgültige Löschung ist davon getrennt (siehe 2.6).
 2. Beim Archivieren muss eine Auswahl erscheinen:
    - **Austrittsoption A – Beitrag für alles:** Das Mitglied bleibt für sämtliche bereits angelegten Spieltage beitragspflichtig. Es bleibt auch für alle künftig angelegten Spieltage beitragspflichtig. Es wird aus der aktiven Mitgliederverwaltung entfernt.
    - **Austrittsoption B – Nur gespielte Spieltage:** Das Mitglied bleibt für sämtliche bis zu seinem Ausscheiden angelegten Spieltage beitragspflichtig, sofern es zum jeweiligen Spieltag gehört. Für Spieltage, die nach dem Ausscheiden angelegt werden, entfällt die Beitragspflicht. Es ist keine Erfassung einzelner Spiele, Matches oder Legs erforderlich.
@@ -52,7 +54,7 @@ Dieses Dokument definiert die fachliche Wahrheit der Anwendung. Die Berechnungsl
 4. Bei Austrittsoption B bleiben bereits angelegte Spieltage hinsichtlich der Beitragspflicht des Mitglieds unverändert. Für künftig angelegte Spieltage wird das Mitglied nicht mehr als beitragspflichtig übernommen.
 5. Die Beitragspflicht bei Austrittsoption B ergibt sich aus dem Zeitpunkt der Archivierung und der Zugehörigkeit des Mitglieds zum jeweiligen Spieltag. Ein Mitglied gehört zu einem Spieltag, wenn es in dessen Mitglieder-Snapshot enthalten ist.
 6. Die Entscheidung (Austrittsoption A oder B) und der Zeitpunkt werden am Mitglied gespeichert.
-7. Gelöschte/archivierte Mitglieder bleiben für die Historie erhalten.
+7. Archivierte Mitglieder bleiben für die Historie erhalten.
 8. Archivierte Mitglieder erscheinen nicht mehr im Mitglieder-Raster und nicht mehr in der Werferauswahl.
 9. Die bisherige Historie bleibt erhalten.
 
@@ -72,6 +74,20 @@ Dieses Dokument definiert die fachliche Wahrheit der Anwendung. Die Berechnungsl
 4. Eine spätere Namensänderung darf historische Anzeigen nicht rückwirkend verändern.
 5. Für Werfer, die im Beitragspflichten-Snapshot eines Spieltags enthalten sind, gilt der damalige Snapshot-Name auch in Highlight-Anzeigen.
 6. Für Werfer, die erst nach dem Anlegen des Spieltags angelegt und ausgewählt werden, gilt der Name zum Zeitpunkt der Werferauswahl. Spätere Namensänderungen verändern diese historische Anzeige nicht.
+7. Wird ein Mitglied endgültig gelöscht und seine Highlights bleiben erhalten, behalten die betroffenen Werfer ihren historischen `display_name_snapshot` und verlieren nur den Mitgliedsbezug (`member_id = NULL`).
+
+### 2.6 Endgültige Mitgliedslöschung
+
+1. Neben der Archivierung kann ein aktives oder archiviertes Mitglied endgültig gelöscht werden.
+2. Vor der Löschung muss eine Vorschau die Auswirkungen beider Varianten zeigen: betroffene Highlights, betroffene Spieltage, Anzahl betroffener Doppel-Shortlegs, Kasse vor/nach, Soll des Mitglieds vor/nach und Anzahl verbleibender Mitglieder.
+3. Es gibt genau zwei Varianten:
+   - **`delete-highlights` – Mitglied und alle Highlights löschen:** Das Mitglied und jedes Highlight, an dem es als Werfer beteiligt ist, werden entfernt. Ein betroffenes Doppel-Shortleg wird als ganzes Ereignis gelöscht, damit keine unvollständigen Ereignisse entstehen.
+   - **`keep-highlights` – Mitglied löschen, Highlights behalten:** Das Mitglied wird entfernt, seine Highlights bleiben jedoch vollständig erhalten. Die betroffenen Werfer erhalten `member_id = NULL`; der historische Anzeigename bleibt bestehen.
+4. Beide Varianten entfernen die Snapshot-Einträge des Mitglieds und damit seine Beitragspflicht. Die verbleibenden Mitglieder werden aus den verbleibenden Daten neu berechnet.
+5. Bei `keep-highlights` bleibt ein Doppel-Shortleg ein Ereignis mit beiden Werferpositionen, auch wenn einer oder beide Werfer gelöscht wurden.
+6. Das gelöschte Mitglied ist anschließend nicht mehr in der Mitgliederliste und kann nicht mehr als aktiver Werfer ausgewählt werden.
+7. Die Vorschau verwendet dieselbe Kernfunktion wie die spätere Löschung; die tatsächliche Löschung wird transaktional gespeichert. Schlägt das Speichern fehl, bleibt der bisherige Saisonstand unverändert.
+8. Highlights ohne Mitgliedsbezug bleiben in Gesamtzahlen, Kategorie-/Regelstatistiken, Spieltagsübersichten und Beitragssummen enthalten. Sie werden keinem Mitglied mehr persönlich zugerechnet.
 
 ## 3. Highlight-Kategorien und Preisregeln
 
@@ -124,7 +140,7 @@ Die Beispiele zeigen mögliche Konfigurationen, nicht gleichzeitig gültige übe
 1. Jedes Highlight wird mit seinem konkreten Wert erfasst:
    - Highscore und Highfinish mit ihrem jeweiligen Zahlenwert,
    - Shortlegs mit der konkreten Anzahl der benötigten Darts.
-2. Der Preis wird anhand der aktuell gültigen Preisregel ermittelt.
+2. Der Preis wird anhand der aktuell gültigen Preisregel ermittelt, sofern kein vorübergehend beibehaltener Preis vorliegt.
 3. Ein Wert muss genau einer Preisregel seiner Kategorie zugeordnet werden.
 4. Wenn keine Regel passt, zeigt die Anwendung einen Fehler und erfindet keinen Preis.
 5. Wenn mehrere Regeln passen würden, wählt die Anwendung nicht stillschweigend eine Regel aus, sondern zeigt einen Fehler. Durch die Überschneidungsprüfung sollte dieser Fall nicht auftreten.
@@ -136,40 +152,55 @@ Die Beispiele zeigen mögliche Konfigurationen, nicht gleichzeitig gültige übe
 2. Deaktivierte Regeln gelten nicht für neue Highlights.
 3. Bereits vorhandene Highlights, die einer inaktiven Regel zugeordnet sind, behalten diese Zuordnung und ihren Preis. Sie dürfen weiterhin bearbeitet werden, sofern die Bearbeitung fachlich sinnvoll möglich ist.
 4. Preisregeln können endgültig gelöscht werden.
-5. Wenn bestehende Highlights von der Löschung betroffen sind, muss vor der Löschung ein Popup die Auswirkungen erklären und eine Auswahl anbieten:
-   - **Zugehörige Highlights ebenfalls löschen.**
-   - **Zugehörige Highlights behalten.**
-6. Als zugehörig gelten alle Highlights, deren Kategorie und konkreter Wert aktuell in den Wertebereich der Regel fallen, unabhängig davon, ob sie bereits als unzugeordnet markiert sind.
-7. Bei „Zugehörige Highlights ebenfalls löschen“ werden die betroffenen Highlights und ihre Werferzuordnungen endgültig gelöscht.
-8. Bei „Zugehörige Highlights behalten“ wird die Regel gelöscht; die Highlights bleiben erhalten und werden nach den Regeln in 3.7 neu ausgewertet.
-9. Die bisherigen historischen Werte dürfen nicht unbemerkt verändert werden. Die automatische Neuberechnung nach einer Preis- oder Bereichsänderung ist ausdrücklich gewollt und wird vor dem Speichern transparent angezeigt.
+5. Wenn bestehende Highlights von der Löschung betroffen sind, muss vor der Löschung ein Dialog die Auswirkungen erklären und eine Auswahl anbieten:
+   - **Highlights löschen (`delete-highlights`):** Die betroffenen Highlights und ihre Werferzuordnungen werden endgültig gelöscht.
+   - **Highlights neu bewerten (`keep-highlights`):** Die Regel wird gelöscht; die betroffenen Highlights bleiben erhalten und werden gegen die verbleibenden Regeln neu ausgewertet.
+   - **Bisherige Preise beibehalten (`keep-prices`):** Die Regel wird gelöscht; die betroffenen Highlights behalten ihre bisherige Preiszuordnung und ihren bisherigen Preis als vorübergehende Momentaufnahme.
+6. Als betroffen gelten alle Highlights, deren Kategorie und konkreter Wert aktuell in den Wertebereich der Regel fallen, die die Regel referenzieren oder deren effektive Zuordnung auf die Regel verweist – unabhängig davon, ob sie bereits als unzugeordnet markiert sind.
+7. Bei `keep-highlights` werden nur die betroffenen Highlights neu bewertet; nicht betroffene Highlights bleiben unverändert. Eine frühere Preis-Beibehaltung eines betroffenen Highlights wird dabei beendet.
+8. Bei `keep-prices` bleiben nicht betroffene Highlights unverändert. Ein Verweis auf die gelöschte Regel wird am Highlight auf `NULL` gesetzt; die Momentaufnahme bleibt gültig.
+9. Die drei Löschvarianten werden auch dann angeboten, wenn keine Highlights betroffen sind; ein Hinweis erklärt dann, dass die Auswahl keine Auswirkung hat.
+10. Die bisherigen historischen Werte dürfen nicht unbemerkt verändert werden. Die automatische Neuberechnung nach einer Preis- oder Bereichsänderung ist ausdrücklich gewollt und wird vor dem Speichern transparent angezeigt.
 
 ### 3.7 Automatische Neuberechnung aller Highlights
 
-1. **Jede Änderung an Preisen oder Wertebereichen einer Preisregel führt zur Neuberechnung sämtlicher bereits eingetragener Highlights über alle Spieltage hinweg.**
-2. Es gibt keine dauerhaft festgeschriebenen alten Preise. Maßgeblich sind die aktuell gültigen Preisregeln.
-3. Auch vergangene Spieltage werden neu berechnet.
-4. Änderungen an Wertebereichen wirken sich ebenfalls auf sämtliche vorhandenen Highlights aus.
-5. Die Berechnung erfolgt ausschließlich in ganzzahligen Cent-Beträgen.
-6. Für die Neuberechnung gilt:
+1. **Jede Änderung an Preisen oder Wertebereichen einer Preisregel stößt eine Neuberechnung sämtlicher vorhandener Highlights über alle Spieltage hinweg an.** Bei betroffenen Highlights entscheidet der Benutzer, ob tatsächlich neu berechnet oder der bisherige Preis vorübergehend beibehalten wird.
+2. Ohne betroffene Highlights wird direkt gespeichert; es ist keine Beibehaltungsentscheidung erforderlich. Eine bestehende Beibehaltung wird dabei nicht unnötig beendet.
+3. Eine vollständige Neuberechnung („Alle Highlights aktualisieren“) entfernt jede vorübergehende Preis-Beibehaltung. Maßgeblich sind dann ausschließlich die aktuell gültigen Preisregeln.
+4. Auch vergangene Spieltage werden neu berechnet.
+5. Änderungen an Wertebereichen wirken sich ebenfalls auf sämtliche vorhandenen Highlights aus.
+6. Die Berechnung erfolgt ausschließlich in ganzzahligen Cent-Beträgen.
+7. Für die Neuberechnung gilt:
    - Hat ein Highlight bereits eine zugeordnete Regel und existiert diese Regel noch und enthält ihr Wertebereich den konkreten Wert, bleibt diese Regel maßgeblich – auch wenn sie inaktiv ist.
    - Andernfalls sucht die Anwendung eine aktive Regel derselben Kategorie, deren Wertebereich den konkreten Wert enthält.
    - Gibt es genau eine passende aktive Regel, wird das Highlight dieser Regel zugeordnet.
    - Gibt es keine passende aktive Regel, wird das Highlight als **„keine gültige Preisregel“** markiert.
-7. Ein Highlight mit dem Status „keine gültige Preisregel“ hat keinen Preis und erzeugt keinen Beitrag. Es wird in den monetären Summen nicht berücksichtigt. Die betroffenen Summen werden als **unvollständig** gekennzeichnet.
-8. Ein Highlight mit dem Status „keine gültige Preisregel“ bleibt als Highlight erhalten, zählt in den Highlight-Anzahlen und kann bearbeitet oder gelöscht werden.
-9. Wird später eine passende aktive Regel angelegt oder reaktiviert, wird das Highlight bei der nächsten Neuberechnung automatisch wieder zugeordnet.
-10. Es gibt keine manuelle Preiszuweisung und keinen manuell eingegebenen Preis für ein Highlight.
+8. Ein Highlight mit dem Status „keine gültige Preisregel“ hat keinen Preis und erzeugt keinen Beitrag. Es wird in den monetären Summen nicht berücksichtigt. Die betroffenen Summen werden als **unvollständig** gekennzeichnet.
+9. Ein Highlight mit dem Status „keine gültige Preisregel“ bleibt als Highlight erhalten, zählt in den Highlight-Anzahlen und kann bearbeitet oder gelöscht werden.
+10. Wird später eine passende aktive Regel angelegt oder reaktiviert, wird das Highlight bei der nächsten Zuordnung automatisch wieder zugeordnet. Das Anlegen einer neuen Regel beendet keine bestehende Preis-Beibehaltung.
+11. Es gibt keine manuelle Preiszuweisung und keinen manuell eingegebenen Preis für ein Highlight.
 
 ### 3.8 Deaktivieren und Reaktivieren im Verhältnis zur Neuberechnung
 
-1. Das Deaktivieren einer Regel verändert die Zuordnung bereits vorhandener Highlights nicht. Sie bleiben dieser Regel zugeordnet und behalten ihren Preis.
+1. Das Deaktivieren einer Regel verändert die Zuordnung bereits vorhandener Highlights in der Regel nicht. Sie bleiben dieser Regel zugeordnet und behalten ihren Preis.
 2. Das Deaktivieren einer Regel verhindert nur, dass neue Highlights dieser Regel zugeordnet werden.
-3. Das Reaktivieren einer Regel macht sie für neue Highlights wieder verfügbar.
-4. Wird ein bestehendes Highlight nach einer Deaktivierung bearbeitet, gilt:
+3. Sind durch eine Statusänderung ausnahmsweise Highlights tatsächlich betroffen, wird derselbe Dialog mit „Alle Highlights aktualisieren“ und „Bisherige Preise beibehalten“ angeboten.
+4. Das Reaktivieren einer Regel macht sie für neue Highlights wieder verfügbar und kann bisher unzugeordnete Highlights wieder zuordnen. Bestehende Preis-Beibehaltungen werden dabei nicht überschrieben.
+5. Wird ein bestehendes Highlight nach einer Deaktivierung bearbeitet, gilt:
    - Fällt der neue Wert weiterhin in den Bereich der ursprünglich zugeordneten Regel, bleibt diese Regel maßgeblich, auch wenn sie inaktiv ist.
    - Fällt der neue Wert nicht mehr in diesen Bereich, sucht die Anwendung eine aktive Regel.
    - Gibt es keine passende aktive Regel, wird das Highlight als „keine gültige Preisregel“ markiert.
+6. Eine Wertänderung beendet eine bestehende Preis-Beibehaltung, weil der neue Wert nicht mehr zur bisherigen Momentaufnahme gehört.
+
+### 3.9 Vorübergehende Preis-Beibehaltung
+
+1. Die Preis-Beibehaltung ist eine ausdrücklich gewählte, vorübergehende Momentaufnahme. Sie ist **keine** unveränderliche Preis-Historie.
+2. Sie kann bei einer Preisregeländerung (Preis, Bereich, Kategorie oder Status) für die betroffenen Highlights gewählt werden.
+3. Beibehalten werden die bisherige Regelzuordnung, der bisherige Preis pro Kopf, die bisherigen Bereichsgrenzen, die Kategorie und der Zeitpunkt.
+4. Ein beibehaltenes Highlight verwendet für Abrechnung und Statistik die Momentaufnahme, auch wenn die ursprüngliche Regel geändert oder gelöscht wurde.
+5. Eine weitere Regeländerung mit „Bisherige Preise beibehalten“ überschreibt eine bereits vorhandene Beibehaltung nicht.
+6. Eine vollständige Neuberechnung entfernt die Beibehaltung. Dazu zählen „Alle Highlights aktualisieren“, „Highlights neu bewerten“ nach einer Regel-Löschung und jede Wertänderung am Highlight.
+7. Ein beibehaltener Preis von 0 Cent ist gültig.
 
 ## 4. Highlight-Ereignisse
 
@@ -184,16 +215,17 @@ Ein konkretes Highlight ist ein einzelnes Ereignis an einem Spieltag. Es besitzt
 - Spieltag,
 - Zeitstempel der Erfassung bzw. letzten Änderung.
 
-Ein Highlight speichert **keinen festgeschriebenen Preis**. Der Preis wird bei jeder Auswertung aus der aktuell zugeordneten Regel abgeleitet.
+Ein Highlight speichert **regulär keinen festgeschriebenen Preis**. Der Preis wird bei jeder Auswertung aus der aktuell zugeordneten Regel abgeleitet. Ausnahmsweise kann ein Highlight eine vorübergehend beibehaltene Preiszuordnung mitführen (siehe 3.9).
 
 ### 4.2 Werfer
 
-1. Als Werfer können ausschließlich angelegte, nicht archivierte Mitglieder ausgewählt werden.
+1. Als Werfer können ausschließlich angelegte, nicht archivierte und nicht gelöschte Mitglieder ausgewählt werden.
 2. Gäste können keine Highlights werfen.
 3. Ein Mitglied muss nicht zwingend beitragspflichtig sein, um als Werfer ausgewählt zu werden.
 4. Beitragspflicht und Werferberechtigung sind voneinander unabhängig.
-5. Archivierte Mitglieder erscheinen nicht in der Werferauswahl.
+5. Archivierte und gelöschte Mitglieder erscheinen nicht in der Werferauswahl.
 6. Mitglieder, die erst nach dem Anlegen eines Spieltags angelegt werden, dürfen bei diesem Spieltag als Werfer ausgewählt werden. Ihr Name zum Zeitpunkt der Auswahl wird am Highlight gespeichert.
+7. Wird ein Mitglied endgültig gelöscht und seine Highlights bleiben erhalten, bleiben die Werfer mit historischem Namen bestehen, verlieren aber den Mitgliedsbezug. Solche historischen Werfer werden in der Oberfläche entsprechend gekennzeichnet und können nicht erneut als aktive Mitglieder ausgewählt werden.
 
 ### 4.3 Einzel-Highlights
 
@@ -218,6 +250,7 @@ Ein Highlight speichert **keinen festgeschriebenen Preis**. Der Preis wird bei j
 8. Wird die Einstellung eines Spieltags geändert, werden alle bereits erfassten Doppel-Shortlegs dieses Spieltags neu berechnet. Die Änderung wird vor dem Speichern mit ihren Auswirkungen angezeigt.
 9. Bei Doppel-Shortleg-Option B wird jeder halbe Betrag einzeln auf den nächsten vollen Cent aufgerundet.
 10. Die Wahl der Option darf nicht dazu führen, dass das Doppel-Shortleg als zwei Highlights gezählt wird. Es bleibt ein Ereignis mit zwei Werfern.
+11. Ein Doppel-Shortleg bleibt auch dann ein Ereignis mit zwei Werferpositionen, wenn einer oder beide Werfer endgültig gelöscht wurden.
 
 ### 4.5 Bearbeiten und Löschen von Highlights
 
@@ -226,7 +259,7 @@ Ein Highlight speichert **keinen festgeschriebenen Preis**. Der Preis wird bei j
 3. Einzelne Highlights müssen löschbar sein.
 4. Beim Löschen erscheint eine Bestätigung.
 5. Beitragsberechnungen und Statistiken werden anschließend automatisch aktualisiert.
-6. Wird der konkrete Wert eines Highlights geändert, wird seine Preiszuordnung nach den Regeln in 3.7 neu ermittelt. Fällt der neue Wert keiner gültigen Regel zu, wird das Highlight als „keine gültige Preisregel“ markiert.
+6. Wird der konkrete Wert eines Highlights geändert, wird seine Preiszuordnung nach den Regeln in 3.7 neu ermittelt; eine bestehende Preis-Beibehaltung wird beendet. Fällt der neue Wert keiner gültigen Regel zu, wird das Highlight als „keine gültige Preisregel“ markiert.
 7. Wird der Werfer eines Highlights geändert, werden die Beiträge und Sollbeträge neu berechnet.
 8. Beispiel: Wenn versehentlich zwei 18-Darter statt eines 18-Darters eingetragen wurden, muss sich der Eintrag einfach korrigieren lassen.
 
@@ -237,7 +270,7 @@ Ein Highlight speichert **keinen festgeschriebenen Preis**. Der Preis wird bei j
 - `P` = Menge der für den Spieltag beitragspflichtigen Mitglieder.
 - `N = |P|` = Anzahl der beitragspflichtigen Mitglieder.
 - `T` = Menge der Werfer des Ereignisses (bei Einzel: genau 1, bei Doppel: genau 2).
-- `p` = Preis pro beitragspflichtigem Mitglied in Cent, abgeleitet aus der aktuell zugeordneten Preisregel.
+- `p` = Preis pro beitragspflichtigem Mitglied in Cent, abgeleitet aus dem effektiv gültigen Preis (beibehaltener Preis oder aktuell zugeordnete Preisregel).
 - `ceil(x)` = Aufrunden auf den nächsten ganzzahligen Cent.
 
 ### 5.2 Allgemeine Berechnungsregel
@@ -355,42 +388,45 @@ In der Gesamtstatistik zählt dies in beiden Fällen als genau ein Doppel-Shortl
 9. Mehrere Spieltage dürfen denselben Namen haben. Es gibt keine technische Eindeutigkeitsbeschränkung für Spieltagsnamen.
 10. Ein Spieltag kann jederzeit endgültig gelöscht werden. Enthält er bereits Highlights oder andere Daten, ist vor dem Löschen eine deutliche Warnung mit zusätzlicher Bestätigung erforderlich. Nach bestätigtem Löschen werden der Spieltag und sämtliche zugehörigen Daten endgültig gelöscht. Es gibt kein Archiv und keine Wiederherstellungsmöglichkeit. Die Löschung muss auch in der Datenbank tatsächlich erfolgen.
 11. Es gibt keine Sperre durch einen „abgeschlossenen“ Zustand. Jede Bearbeitung ist möglich; bei Löschungen und bei Änderungen mit Auswirkungen auf bestehende Daten zeigt die Anwendung die Auswirkungen an und verlangt eine Bestätigung.
+12. Doppel-Shortlegs werden in der Spieltagsansicht ausschließlich über „Highlight hinzufügen“ mit der Art „Doppel-Shortleg“ erfasst.
 
 ## 7. Preisänderungen, Neuberechnung und Preisregel-Löschung
 
-### 7.1 Automatische Neuberechnung
+### 7.1 Preis- und Bereichsänderungen
 
 1. Preisregeln können während einer Saison geändert werden.
-2. Jede Änderung an Preisen oder Wertebereichen führt zur Neuberechnung sämtlicher bereits erfassten Highlights über alle Spieltage hinweg.
-3. Es gibt keine Option „nur zukünftige Highlights ändern“ und keine dauerhaft festgeschriebenen alten Preise.
-4. Maßgeblich sind die aktuell gültigen Preisregeln.
-5. Auch vergangene Spieltage werden neu berechnet.
-6. Vor dem Speichern zeigt die Anwendung die Auswirkungen an:
+2. Jede Änderung an Preisen, Wertebereichen, Kategorien oder am Aktivstatus stößt eine vollständige Neuberechnung an.
+3. Sind keine Highlights tatsächlich betroffen, wird direkt gespeichert. Es gibt keine unnötige Beibehaltungsentscheidung.
+4. Sind Highlights betroffen, stehen zwei Strategien zur Wahl:
+   - **Alle Highlights aktualisieren (`recalculate`):** Alle Highlights werden nach den neuen Regeln neu berechnet; eine frühere Preis-Beibehaltung wird beendet.
+   - **Bisherige Preise beibehalten (`retain`):** Die betroffenen, noch nicht beibehaltenen Highlights halten ihre bisherige Preiszuordnung und ihren bisherigen Preis fest. Bereits beibehaltene Preise werden nicht überschrieben. Hatte ein betroffenes Highlight bisher keinen gültigen Preis, wird es nach den neuen Regeln zugeordnet.
+5. Vor dem Speichern zeigt die Anwendung die Auswirkungen an:
    - welche Preisregel geändert wird,
-   - alten und neuen Bereich/Preis,
+   - alten und neuen Bereich/Preis/Kategorie/Status,
    - Anzahl betroffener Highlights,
    - betroffene Spieltage,
-   - die finanzielle Auswirkung auf die Kasse und die individuellen Sollbeträge, soweit berechenbar.
-7. Die Neuberechnung erfolgt nach der Bestätigung automatisch und für alle Spieltage. Sie ist nicht optional.
-8. Kann ein Highlight nach der Änderung keiner gültigen Regel mehr zugeordnet werden, wird es als „keine gültige Preisregel“ markiert (siehe 3.7).
+   - Preisentwicklung und die finanzielle Auswirkung auf die Kasse, soweit berechenbar.
+6. Die Vorschau verwendet dieselbe Kernlogik wie die spätere Änderung; die angezeigten Summen passen immer zur gewählten Strategie.
+7. Kann ein Highlight nach der Änderung keiner gültigen Regel mehr zugeordnet werden und wird keine Beibehaltung gewählt, wird es als „keine gültige Preisregel“ markiert (siehe 3.7).
 
 ### 7.2 Definition „betroffene Highlights“
 
-1. Bei einer Preisänderung sind alle Highlights betroffen, die der geänderten Regel zugeordnet sind oder deren Wert nach der Änderung in den geänderten Bereich fällt.
-2. Bei einer Änderung des Wertebereichs werden alle Highlights neu ausgewertet, deren Wert im alten oder im neuen Bereich der Regel liegt.
-3. Die Anwendung berechnet in jedem Fall alle Highlights neu; die Anzeige „betroffen“ dient der transparenten Darstellung der Auswirkungen.
+1. Ein Highlight ist betroffen, wenn sich seine effektive Preiszuordnung – Regel und Preis – durch eine vollständige Neuberechnung tatsächlich ändern würde.
+2. Reine Änderungen an Feldern ohne Auswirkung auf Regel oder Preis gelten nicht als Betroffenheit.
+3. Die Anzeige „betroffen“ dient der transparenten Darstellung der Auswirkungen und steuert, ob eine Beibehaltungsentscheidung erforderlich ist.
 4. Wenn durch eine Neuberechnung ein Ereignis keiner gültigen Regel mehr zugeordnet werden kann, wird kein Preis erfunden. Das Ereignis wird als „keine gültige Preisregel“ markiert.
 
 ### 7.3 Preisregel löschen
 
 1. Eine Preisregel kann endgültig gelöscht werden.
-2. Wenn bestehende Highlights betroffen sind, muss vor der Löschung ein Popup die Auswirkungen erklären und eine Auswahl anbieten:
-   - **Zugehörige Highlights ebenfalls löschen.**
-   - **Zugehörige Highlights behalten.**
-3. Als zugehörig gelten alle Highlights, deren Kategorie und konkreter Wert aktuell in den Wertebereich der Regel fallen, unabhängig davon, ob sie bereits als unzugeordnet markiert sind.
-4. Bei „Zugehörige Highlights ebenfalls löschen“ werden die betroffenen Highlights und ihre Werferzuordnungen endgültig gelöscht.
-5. Bei „Zugehörige Highlights behalten“ wird die Regel gelöscht; die Highlights bleiben erhalten und werden nach den Regeln in 3.7 neu ausgewertet.
-6. Die Entscheidung muss eindeutig und nachvollziehbar umgesetzt werden. Die Anwendung zeigt vor der Löschung Anzahl und Spieltage der betroffenen Highlights sowie die voraussichtlichen Auswirkungen.
+2. Vor der Löschung werden Anzahl und Spieltage der betroffenen Highlights sowie die voraussichtlichen Auswirkungen angezeigt.
+3. Es stehen drei Strategien zur Verfügung:
+   - **Highlights löschen (`delete-highlights`):** Betroffene Highlights und ihre Werferzuordnungen werden endgültig gelöscht; nicht betroffene Highlights bleiben unverändert.
+   - **Highlights neu bewerten (`keep-highlights`):** Die Regel wird gelöscht; nur die betroffenen Highlights werden gegen die verbleibenden Regeln neu ausgewertet. Eine frühere Preis-Beibehaltung wird dabei beendet. Sie werden einer anderen aktiven Regel zugeordnet oder als „keine gültige Preisregel“ markiert.
+   - **Bisherige Preise beibehalten (`keep-prices`):** Die Regel wird gelöscht; die betroffenen Highlights behalten ihre bisherige Preiszuordnung und ihren bisherigen Preis als Momentaufnahme. Nicht betroffene Highlights bleiben unverändert.
+4. Als betroffen gelten alle Highlights, deren Kategorie und konkreter Wert aktuell in den Wertebereich der Regel fallen, unabhängig davon, ob sie bereits als unzugeordnet markiert sind.
+5. Bei `keep-prices` wird ein Verweis auf die gelöschte Regel am Highlight auf `NULL` gesetzt; die Momentaufnahme bleibt gültig und wird weiterhin abgerechnet.
+6. Die Löschung, die Neu-Zuordnungen und das Speichern erfolgen in einer Transaktion. Bei einem Fehler wird nichts teilweise gespeichert.
 7. Die bisherigen historischen Werte dürfen nicht unbemerkt verändert werden. Die automatische Neuberechnung nach einer Preis- oder Bereichsänderung ist ausdrücklich gewollt und wird vor dem Speichern transparent angezeigt.
 
 ### 7.4 Unzugeordnete Highlights
@@ -400,8 +436,15 @@ In der Gesamtstatistik zählt dies in beiden Fällen als genau ein Doppel-Shortl
 3. Es wird in den monetären Summen nicht berücksichtigt; die betroffenen Summen werden als unvollständig gekennzeichnet.
 4. Es zählt in den Highlight-Anzahlen und in den persönlichen Statistiken.
 5. Es kann bearbeitet oder gelöscht werden.
-6. Wird der Wert korrigiert oder eine passende aktive Regel angelegt bzw. reaktiviert, wird es bei der nächsten Neuberechnung automatisch wieder zugeordnet.
+6. Wird der Wert korrigiert oder eine passende aktive Regel angelegt bzw. reaktiviert, wird es bei der nächsten Zuordnung automatisch wieder zugeordnet.
 7. Es gibt keine manuelle Preiszuweisung.
+
+### 7.5 Beibehaltener Preis in Abrechnung und Statistik
+
+1. Ein beibehaltener Preis wird wie ein regulärer Preis abgerechnet.
+2. In der Ereignisliste und der Doppel-Shortleg-Tabelle wird er dezent als „beibehalten“ gekennzeichnet.
+3. Die Regelstatistik führt beibehaltene Highlights mit der Momentaufnahme auch dann weiter, wenn die ursprüngliche Regel gelöscht wurde.
+4. Ein beibehaltener Preis ist keine Zusage für die gesamte Saison: Eine spätere vollständige Neuberechnung kann ihn aktualisieren.
 
 ## 8. Saisonübersicht und Statistik
 
@@ -412,6 +455,8 @@ Für jedes aktive und relevante ehemalige Mitglied:
 - Gesamtbetrag pro Mitglied für die gesamte Saison,
 - Anzahl eigener Highlights,
 - Erkennbarkeit als aktiv oder ehemalig.
+
+Endgültig gelöschte Mitglieder erscheinen nicht mehr als Personen. Ihre Highlights ohne Mitgliedsbezug bleiben in Gesamt- und Regelstatistiken enthalten, werden aber keinem Mitglied mehr persönlich zugerechnet.
 
 ### 8.2 Spieltagsübersicht
 
@@ -461,12 +506,13 @@ Ein Klick öffnet den Spieltag mit vollständiger Detailansicht.
 ## 10. Datenintegrität und Historie
 
 1. Jeder Datensatz gehört genau zu einem Mannschaftsprofil.
-2. Highlights verweisen auf konkrete Mitglieder und auf eine aktuell zugeordnete Preisregel (nullable). Es gibt keinen festgeschriebenen Preis-Snapshot.
-3. Archivierte/gelöschte Mitglieder dürfen nicht aus historischen Daten verschwinden, außer der zugehörige Spieltag wird ausdrücklich endgültig gelöscht.
-4. Preisänderungen und Preisregel-Löschungen mit Auswirkungen auf bestehende Highlights erfordern eine transparente Anzeige der Auswirkungen und eine ausdrückliche Entscheidung, soweit eine Auswahl angeboten wird.
+2. Highlights verweisen auf konkrete Mitglieder und auf eine aktuell zugeordnete Preisregel (nullable). Regulär gibt es keinen festgeschriebenen Preis-Snapshot; eine vorübergehende Preis-Beibehaltung ist die ausdrücklich benannte Ausnahme.
+3. Archivierte Mitglieder dürfen nicht aus historischen Daten verschwinden, außer der zugehörige Spieltag wird ausdrücklich endgültig gelöscht. Endgültig gelöschte Mitglieder können ihre Highlights mit historischem Werfernamen behalten.
+4. Preisänderungen und Preisregel-Löschungen mit Auswirkungen auf bestehende Highlights erfordern eine transparente Anzeige der Auswirkungen und eine ausdrückliche Strategiewahl.
 5. Ein separates Änderungsprotokoll ist in Version 1 nicht vorgesehen.
-6. Eine endgültige Löschung eines Spieltags entfernt den Spieltag und alle zugehörigen Daten (Mitglieder-Snapshots, Highlights, Werferzuordnungen) dauerhaft. Das ist die einzige beabsichtigte Ausnahme vom Grundsatz der Historienbewahrung.
+6. Eine endgültige Löschung eines Spieltags entfernt den Spieltag und alle zugehörigen Daten (Mitglieder-Snapshots, Highlights, Werferzuordnungen) dauerhaft. Das ist die einzige beabsichtigte Ausnahme vom Grundsatz der Historienbewahrung neben der ausdrücklich gewählten Mitgliederlöschung.
 7. Es gibt keine Zahlungsdaten, keine Zahlungserfassung und keine daraus abgeleiteten offenen Beträge oder Guthaben.
+8. Bestehende `.hkc`-Dateien der Schema-Version 1 werden vor dem ersten Speichern migriert; die Migration erhält alle fachlichen Daten und legt vorher eine Sicherungskopie an.
 
 ## 11. Klärungsstand
 

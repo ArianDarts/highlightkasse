@@ -28,20 +28,24 @@ import {
   type MemberDetailsPatch
 } from "./members";
 import {
+  deleteMember as deleteMemberRecord,
+  type MemberDeletionStrategy
+} from "./memberDeletion";
+import {
+  applyPriceRuleActivation,
+  applyPriceRuleUpdate,
   applyRuleDeletion,
   createPriceRule as createPriceRuleRecord,
-  recalculateHighlights,
-  updatePriceRule as updatePriceRuleRecord,
-  validatePriceRuleInput,
+  recalculateNonRetainedHighlights,
   type PriceRuleInput,
   type PriceRulePatch,
+  type RuleChangeStrategy,
   type RuleDeletionStrategy
 } from "./priceRules";
 import type {
   DoubleBillingMode,
   GameDay,
   HighlightEvent,
-  PriceRule,
   Season,
   TeamProfile,
   VenueType
@@ -204,6 +208,21 @@ export function reactivateMember(
       candidate.id === memberId ? reactivated : candidate
     )
   };
+}
+
+/**
+ * Löscht ein Mitglied endgültig. Die beiden Varianten unterscheiden sich nur
+ * darin, ob die zugehörigen Highlights mitgelöscht oder mit historischem
+ * Werfernamen behalten werden. Die Beitragspflicht-Snapshots des Mitglieds
+ * werden in beiden Varianten entfernt.
+ */
+export function deleteMember(
+  season: Season,
+  memberId: number,
+  strategy: MemberDeletionStrategy,
+  deletedAt = new Date().toISOString()
+): Season {
+  return deleteMemberRecord(season, memberId, strategy, deletedAt);
 }
 
 export interface AddGameDayInput {
@@ -392,46 +411,52 @@ export function addPriceRule(
   return {
     ...season,
     priceRules,
-    highlights: recalculateHighlights(season.highlights, priceRules)
+    highlights: recalculateNonRetainedHighlights(
+      season.highlights,
+      priceRules
+    )
   };
 }
 
 export function updatePriceRule(
   season: Season,
   ruleId: number,
-  patch: PriceRulePatch
+  patch: PriceRulePatch,
+  strategy: RuleChangeStrategy = "recalculate"
 ): Season {
-  const rule = getPriceRuleOrThrow(season, ruleId);
-  const updated = updatePriceRuleRecord(rule, patch, season.priceRules);
-  const priceRules = season.priceRules.map((candidate) =>
-    candidate.id === ruleId ? updated : candidate
+  const result = applyPriceRuleUpdate(
+    season.priceRules,
+    season.highlights,
+    ruleId,
+    patch,
+    strategy
   );
 
   return {
     ...season,
-    priceRules,
-    highlights: recalculateHighlights(season.highlights, priceRules)
+    priceRules: result.rules,
+    highlights: result.highlights
   };
 }
 
 export function setPriceRuleActive(
   season: Season,
   ruleId: number,
-  active: boolean
+  active: boolean,
+  strategy: RuleChangeStrategy = "recalculate"
 ): Season {
-  const rule = getPriceRuleOrThrow(season, ruleId);
-  if (active) {
-    validatePriceRuleInput(rule, season.priceRules, ruleId);
-  }
-  const priceRules = season.priceRules.map((candidate) =>
-    candidate.id === ruleId
-      ? { ...candidate, active, updatedAt: new Date().toISOString() }
-      : candidate
+  const result = applyPriceRuleActivation(
+    season.priceRules,
+    season.highlights,
+    ruleId,
+    active,
+    strategy
   );
+
   return {
     ...season,
-    priceRules,
-    highlights: recalculateHighlights(season.highlights, priceRules)
+    priceRules: result.rules,
+    highlights: result.highlights
   };
 }
 
@@ -625,14 +650,4 @@ function getHighlightOrThrow(
     );
   }
   return event;
-}
-
-function getPriceRuleOrThrow(season: Season, ruleId: number): PriceRule {
-  const rule = season.priceRules.find((candidate) => candidate.id === ruleId);
-  if (!rule) {
-    throw new DomainError("NOT_FOUND", "Die Preisregel wurde nicht gefunden.", {
-      ruleId
-    });
-  }
-  return rule;
 }

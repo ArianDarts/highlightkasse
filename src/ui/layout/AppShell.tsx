@@ -4,7 +4,12 @@ import {
   tauriPdfExportAdapter,
   type PdfExportAdapter
 } from "../../application/pdfExport";
-import type { RuleDeletionStrategy, Season } from "../../domain";
+import type {
+  MemberDeletionStrategy,
+  RuleDeletionStrategy,
+  Season
+} from "../../domain";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { GameDaysPage } from "../pages/GameDaysPage";
 import { MembersPage } from "../pages/MembersPage";
 import { OverviewPage } from "../pages/OverviewPage";
@@ -97,6 +102,24 @@ export function AppShell({
     }
   };
 
+  const deleteMember = async (
+    memberId: number,
+    strategy: MemberDeletionStrategy
+  ): Promise<Season> => {
+    setSaveState("saving");
+    setSaveError(null);
+    try {
+      const next = await session.deleteMember(memberId, strategy);
+      setSeason(next);
+      setSaveState("saved");
+      return next;
+    } catch (error) {
+      setSaveState("error");
+      setSaveError(describeError(error));
+      throw error;
+    }
+  };
+
   const statusLabel =
     saveState === "saving"
       ? "Speichert …"
@@ -172,14 +195,17 @@ export function AppShell({
               {season.profile.seasonLabel ?? "Keine Saisonbezeichnung"}
             </p>
           </div>
-          <span
-            className={statusClass}
-            role="status"
-            title={saveError ?? undefined}
-          >
-            <span className="status__dot" aria-hidden="true" />
-            {statusLabel}
-          </span>
+          <div className="topbar__actions">
+            <ThemeToggle />
+            <span
+              className={statusClass}
+              role="status"
+              title={saveError ?? undefined}
+            >
+              <span className="status__dot" aria-hidden="true" />
+              {statusLabel}
+            </span>
+          </div>
         </header>
 
         <main className="content">
@@ -195,7 +221,11 @@ export function AppShell({
             />
           ) : null}
           {page === "members" ? (
-            <MembersPage season={season} applyUpdate={applyUpdate} />
+            <MembersPage
+              season={season}
+              applyUpdate={applyUpdate}
+              deleteMember={deleteMember}
+            />
           ) : null}
           {page === "price-list" ? (
             <PriceListPage

@@ -1,4 +1,5 @@
 import { roundHalfUpCents } from "./money";
+import { resolveHighlightPrice } from "./retention";
 import type {
   Category,
   GameDay,
@@ -28,6 +29,8 @@ export interface EventBilling {
   contributions: MemberAmount[];
   totalCents: number;
   valid: boolean;
+  /** Der Preis stammt aus einer temporär beibehaltenen Zuordnung. */
+  retained: boolean;
 }
 
 export interface GameDayBilling {
@@ -64,26 +67,12 @@ function emptyCategoryAmounts(): Record<Category, number> {
   return { highscore: 0, highfinish: 0, shortleg: 0 };
 }
 
-function resolveRule(
-  event: HighlightEvent,
-  rules: readonly PriceRule[]
-): PriceRule | null {
-  if (event.ruleId === null) {
-    return null;
-  }
-  const rule = rules.find((candidate) => candidate.id === event.ruleId) ?? null;
-  if (!rule || rule.category !== event.category) {
-    return null;
-  }
-  return rule;
-}
-
 function contributionForMember(
   memberId: number,
   event: HighlightEvent,
   gameDay: GameDay,
   pricePerPayerCents: number,
-  throwerIds: ReadonlySet<number>
+  throwerIds: ReadonlySet<number | null>
 ): number {
   if (!throwerIds.has(memberId)) {
     return pricePerPayerCents;
@@ -117,9 +106,9 @@ export function calculateEventBilling(
     (snapshot) =>
       snapshot.gameDayId === gameDay.id && snapshot.isLiable
   );
-  const rule = resolveRule(event, rules);
+  const resolved = resolveHighlightPrice(event, rules);
 
-  if (!rule) {
+  if (!resolved) {
     return {
       eventId: event.id,
       gameDayId: event.gameDayId,
@@ -129,7 +118,8 @@ export function calculateEventBilling(
       pricePerPayerCents: null,
       contributions: [],
       totalCents: 0,
-      valid: false
+      valid: false,
+      retained: false
     };
   }
 
@@ -142,7 +132,7 @@ export function calculateEventBilling(
       snapshot.memberId,
       event,
       gameDay,
-      rule.pricePerPayerCents,
+      resolved.pricePerPayerCents,
       throwerIds
     )
   }));
@@ -152,14 +142,15 @@ export function calculateEventBilling(
     gameDayId: event.gameDayId,
     category: event.category,
     eventType: event.eventType,
-    ruleId: rule.id,
-    pricePerPayerCents: rule.pricePerPayerCents,
+    ruleId: resolved.ruleId,
+    pricePerPayerCents: resolved.pricePerPayerCents,
     contributions,
     totalCents: contributions.reduce(
       (total, contribution) => total + contribution.cents,
       0
     ),
-    valid: true
+    valid: true,
+    retained: resolved.retained
   };
 }
 

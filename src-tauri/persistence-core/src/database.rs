@@ -447,15 +447,17 @@ mod tests {
 
         let mut connection = Connection::open(&path).unwrap();
         configure(&connection).unwrap();
-        assert_eq!(read_schema_version(&connection).unwrap(), 1);
+        assert_eq!(
+            read_schema_version(&connection).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
 
-        let migrations: &[(i64, &str)] = &[
-            (1, ""),
-            (2, "CREATE TABLE migration_probe (id INTEGER PRIMARY KEY);"),
-        ];
-        migrate_to(&mut connection, &path, 2, migrations).unwrap();
+        let next_version = CURRENT_SCHEMA_VERSION + 1;
+        let probe_sql = "CREATE TABLE migration_probe (id INTEGER PRIMARY KEY);";
+        let migrations: &[(i64, &str)] = &[(1, ""), (2, ""), (next_version, probe_sql)];
+        migrate_to(&mut connection, &path, next_version, migrations).unwrap();
 
-        assert_eq!(read_schema_version(&connection).unwrap(), 2);
+        assert_eq!(read_schema_version(&connection).unwrap(), next_version);
         let probe_tables: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master

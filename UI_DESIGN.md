@@ -2,12 +2,12 @@
 
 ## 1. Designziel
 
-Die Anwendung soll wie ein modernes, aufgeräumtes Desktop-Verwaltungsprogramm wirken:
+Die Anwendung soll wie ein modernes, zurückhaltendes Desktop-Verwaltungsprogramm wirken:
 
 - klare Hierarchie,
 - gut lesbare Tabellen,
-- dezente Farben,
-- keine überladenen Dashboards,
+- dezente, neutrale Farben,
+- flache Flächen statt überladener Dashboard-Karten,
 - schnelle Dateneingabe,
 - sichtbare Geldbeträge und Zustandsinformationen,
 - gute Bedienbarkeit mit Maus und Tastatur.
@@ -16,7 +16,9 @@ Keine reine Excel-Kopie, aber die vertraute tabellarische Erfassung soll erhalte
 
 **Grundsatz:** Es gibt keine Zahlungsverwaltung. Die Oberfläche zeigt ausschließlich Beitrags-/Sollbeträge. Es gibt keine Eingabefelder für tatsächliche Zahlungen, Teilzahlungen, offene Forderungen oder Guthaben.
 
-**Grundsatz zur Preisberechnung:** Es gibt keine dauerhaft festgeschriebenen alten Preise. Preise werden immer aus den aktuell gültigen Preisregeln abgeleitet. Jede Änderung an Preisen oder Wertebereichen berechnet alle vorhandenen Highlights über alle Spieltage hinweg neu (siehe Abschnitt 6 und 8).
+**Grundsatz zur Preisberechnung:** Es gibt keine dauerhaft festgeschriebenen alten Preise. Preise werden aus den aktuell gültigen Preisregeln abgeleitet. Jede Änderung an Preisen oder Wertebereichen stößt eine vollständige Neuberechnung an; bei betroffenen Highlights kann der Benutzer den bisherigen Preis vorübergehend beibehalten (siehe Abschnitt 6).
+
+**Designleitlinie:** Neutrale Flächen und Rahmen, Teal nur als Akzent für primäre Aktionen, Fokus und ausgewählte Navigation. Statusfarben werden nur dort eingesetzt, wo sie eine konkrete Bedeutung tragen. Rundungen sind reduziert (`6px`/`4px`), Karten und Panels sind flach und durch Trennlinien gegliedert. Der Modaldialog behält einen weichen Schatten.
 
 ## 2. Startansicht / Profilverwaltung
 
@@ -25,6 +27,7 @@ Beim Start:
 - Schaltfläche „Neue Mannschaft erstellen“
 - Schaltfläche „Bestehende Mannschaft öffnen“
 - Liste zuletzt verwendeter Profile, sofern lokal verfügbar
+- Theme-Umschalter für Light/Dark Mode
 
 Neue Mannschaft:
 
@@ -36,11 +39,13 @@ Neue Mannschaft:
 Bestehende Mannschaft:
 
 - `.hkc`-Datei auswählen
-- Datei prüfen
+- Datei prüfen und bei Schema-Version 1 mit Sicherungskopie auf Version 2 migrieren
 - Profil öffnen
 - bei inkompatibler oder beschädigter Datei verständliche Meldung anzeigen
 
 Innerhalb eines geöffneten Profils muss „Mannschaft wechseln“ bzw. „Profil schließen“ erreichbar sein. Es ist immer nur eine Saison gleichzeitig geöffnet. Beim Öffnen einer anderen Datei wird die aktuelle Datei geschlossen; Daten dürfen nicht vermischt werden.
+
+Die Startansicht trägt den Untertitel „Premium App“.
 
 ## 3. Hauptlayout
 
@@ -51,13 +56,22 @@ Linke Seitenleiste mit vier Hauptreitern:
 3. Preisliste
 4. Spieltage
 
-Profilname und Saisonbezeichnung sind dauerhaft sichtbar. Optional am unteren Rand:
+Profilname und Saisonbezeichnung sind dauerhaft sichtbar. In der oberen Leiste stehen der Theme-Umschalter und der Speicherstatus bereit. Optional am unteren Rand:
 
 - Profil wechseln
 - Export/Backup
 - Einstellungen/Info
 
 Ein Speicherstatus zeigt an, ob die letzte Änderung erfolgreich gespeichert wurde (z. B. „Gespeichert“, „Speichert …“, „Speichern fehlgeschlagen“). Es gibt keinen manuellen Speichern-Button.
+
+### 3.1 Light- und Dark-Theme
+
+- Es gibt genau zwei Themes: **Light** und **Dark**. Light ist der Standard.
+- Der Umschalter ist in der Startansicht und in der oberen Leiste der AppShell erreichbar und wechselt direkt, ohne zusätzlichen Dialog.
+- Die Auswahl wird unter `highlightkasse.theme.v1` im lokalen Speicher abgelegt und beim nächsten Start vor dem ersten Rendern wiederhergestellt.
+- `data-theme` und `color-scheme` am Dokumentwurzelelement steuern auch native Eingabeelemente, Dropdowns und Bildlaufleisten.
+- Alle Seiten, Formulare, Tabellen, Dialoge, Filter, Badges und Statusanzeigen verwenden denselben zentralen CSS-Token-Satz.
+- Das Theme ist eine lokale Bedienereinstellung und nicht Teil der `.hkc`-Datei.
 
 ## 4. Gesamtübersicht
 
@@ -130,8 +144,9 @@ Aktionen:
 
 - Mitglied hinzufügen
 - Mitglied bearbeiten
-- Mitglied archivieren („löschen“ im Sinne der aktiven Verwaltung)
+- Mitglied archivieren (Austrittsoption A oder B)
 - Mitglied reaktivieren
+- Mitglied endgültig löschen
 - Details/Abrechnung ansehen
 
 Beim Hinzufügen:
@@ -164,6 +179,26 @@ Beim Reaktivieren:
 - bereits angelegte Spieltage bleiben hinsichtlich ihrer Mitglieder und Beitragspflicht unverändert
 - die frühere Austrittsoption bleibt als historische Angabe sichtbar
 
+### 5.1 Endgültiges Löschen eines Mitglieds
+
+Die Aktion „Löschen“ ist von „Archivieren“ getrennt und für aktive wie archivierte Mitglieder verfügbar. Vor dem Löschen öffnet sich ein Dialog mit genau zwei Varianten:
+
+1. **Mitglied und alle Highlights löschen** (`delete-highlights`)
+2. **Mitglied löschen, Highlights behalten** (`keep-highlights`)
+
+Der Dialog:
+
+- lässt die Bestätigung erst zu, wenn eine Variante gewählt wurde,
+- zeigt die Anzahl betroffener Highlights,
+- nennt die betroffenen Spieltage,
+- nennt die Anzahl betroffener Doppel-Shortlegs,
+- zeigt die Kasse gesamt vor/nach inklusive Delta,
+- zeigt das Soll des Mitglieds vor/nach,
+- zeigt die Anzahl verbleibender Mitglieder,
+- erklärt bei „Highlights behalten“, wie viele Highlights mit historischem Werfernamen erhalten bleiben und wie viele Werferzuordnungen vom Mitglied gelöst werden.
+
+Nach erfolgreicher Löschung verschwindet das Mitglied aus der Liste. Schlägt das Speichern fehl, bleibt der Dialog geöffnet, zeigt den Fehler und das Mitglied bleibt erhalten.
+
 ## 6. Preisliste
 
 Drei auswählbare Kategorien:
@@ -195,40 +230,47 @@ Eingabe:
 
 Überlappende Regeln innerhalb derselben Kategorie verhindern. Die Fehlermeldung soll die kollidierenden Bereiche nennen. Die Prüfung gilt auch für inaktive Regeln.
 
-### 6.1 Preis- oder Bereichsänderung
+### 6.1 Preis-, Bereichs-, Kategorie- oder Statusänderung
 
-Jede Änderung an Preisen oder Wertebereichen berechnet **alle vorhandenen Highlights über alle Spieltage hinweg** neu. Es gibt keine Auswahl „nur zukünftige Highlights ändern“.
+Jede Änderung stößt eine Prüfung an, welche vorhandenen Highlights über alle Spieltage hinweg tatsächlich betroffen sind. Es gibt keine Auswahl „nur zukünftige Highlights ändern“.
 
 Ablauf:
 
-- Auswirkungen analysieren (betroffene Regeln, alter/neuer Bereich bzw. Preis, Anzahl betroffener Highlights, betroffene Spieltage, finanzielle Auswirkung, soweit berechenbar)
-- bei keinen betroffenen Highlights direkt speichern
-- bei betroffenen Highlights Popup mit den Auswirkungen und ausdrücklicher Bestätigung
-- nach Bestätigung automatische Neuberechnung aller Highlights
-- kann ein Highlight anschließend keiner gültigen Regel mehr zugeordnet werden, wird es als **„keine gültige Preisregel“** markiert (siehe 6.3)
+- Auswirkungen analysieren (betroffene Regeln, alter/neuer Bereich/Preis/Kategorie/Status, Anzahl betroffener Highlights, betroffene Spieltage, Preisentwicklung, finanzielle Auswirkung, soweit berechenbar)
+- bei keinen betroffenen Highlights direkt speichern; es erscheint kein Bestätigungsdialog
+- bei betroffenen Highlights Dialog mit zwei Strategien:
+  - **„Alle Highlights aktualisieren“ (`recalculate`)** – vollständige Neuberechnung, beendet eine frühere Beibehaltung
+  - **„Bisherige Preise beibehalten“ (`retain`)** – hält für die betroffenen, noch nicht beibehaltenen Highlights den bisherigen Preis fest
+- die Auswahl aktualisiert die Vorschau unmittelbar; angezeigte Summen passen immer zur gewählten Strategie
+- nach Bestätigung wird die Änderung transaktional gespeichert
+- kann ein Highlight anschließend keiner gültigen Regel mehr zugeordnet werden und wird nicht beibehalten, wird es als **„keine gültige Preisregel“** markiert (siehe 6.3)
 
-Es gibt keinen Zustand „abgeschlossener Spieltag“, der eine Ausnahme rechtfertigt. Vergangene Spieltage werden genauso neu berechnet wie aktuelle.
+Es gibt keinen Zustand „abgeschlossener Spieltag“, der eine Ausnahme rechtfertigt. Vergangene Spieltage werden genauso behandelt wie aktuelle.
 
 ### 6.2 Regel deaktivieren/reaktivieren
 
 - Eine deaktivierte Regel gilt nicht für neue Highlights.
 - Bereits vorhandene Highlights, die einer inaktiven Regel zugeordnet sind, behalten diese Zuordnung und ihren Preis und dürfen weiterhin bearbeitet werden, sofern die Bearbeitung fachlich sinnvoll möglich ist.
 - Eine deaktivierte Regel kann reaktiviert werden, sofern keine Überschneidung entsteht.
-- Das Reaktivieren kann dazu führen, dass bisher unzugeordnete Highlights bei der nächsten Neuberechnung wieder zugeordnet werden.
+- Das Reaktivieren kann dazu führen, dass bisher ungeordnete Highlights wieder zugeordnet werden. Eine bestehende Preis-Beibehaltung wird nicht überschrieben.
+- Sind durch eine Statusänderung ausnahmsweise Highlights tatsächlich betroffen, erscheint derselbe Strategiedialog wie bei Preisänderungen.
 
 ### 6.3 Regel löschen
 
-Beim Löschen einer Regel mit betroffenen Highlights erscheint ein Popup mit genau zwei Auswahlmöglichkeiten:
+Beim Löschen einer Regel erscheint ein Dialog mit drei ausdrücklich benannten Varianten:
 
-1. **Zugehörige Highlights ebenfalls löschen.**
-2. **Zugehörige Highlights behalten.**
+1. **Highlights löschen** (`delete-highlights`)
+2. **Highlights neu bewerten** (`keep-highlights`)
+3. **Bisherige Preise beibehalten** (`keep-prices`)
 
-Als zugehörig gelten alle Highlights, deren Kategorie und konkreter Wert aktuell in den Wertebereich der Regel fallen, unabhängig davon, ob sie bereits als unzugeordnet markiert sind.
+Als betroffen gelten alle Highlights, deren Kategorie und konkreter Wert aktuell in den Wertebereich der Regel fallen, unabhängig davon, ob sie bereits als unzugeordnet markiert sind.
 
-Das Popup zeigt vor der Entscheidung Anzahl und Spieltage der betroffenen Highlights sowie die voraussichtlichen Auswirkungen.
+Der Dialog zeigt vor der Entscheidung Anzahl und Spieltage der betroffenen Highlights sowie die voraussichtlichen Auswirkungen.
 
-- Bei „ebenfalls löschen“ werden die betroffenen Highlights und ihre Werferzuordnungen endgültig gelöscht.
-- Bei „behalten“ wird die Regel gelöscht; die Highlights bleiben erhalten und werden neu ausgewertet. Sie werden einer anderen aktiven Regel zugeordnet oder als „keine gültige Preisregel“ markiert.
+- Bei „Highlights löschen“ werden die betroffenen Highlights und ihre Werferzuordnungen endgültig gelöscht; nicht betroffene Highlights bleiben unverändert.
+- Bei „Highlights neu bewerten“ wird die Regel gelöscht; die betroffenen Highlights bleiben erhalten und werden gegen die verbleibenden Regeln neu ausgewertet. Eine frühere Beibehaltung wird beendet.
+- Bei „Bisherige Preise beibehalten“ wird die Regel gelöscht; die betroffenen Highlights behalten ihre bisherige Preiszuordnung und ihren bisherigen Preis als Momentaufnahme.
+- Die drei Varianten werden auch ohne betroffene Highlights angeboten; ein Hinweis erklärt dann, dass die Auswahl keine Auswirkung hat.
 
 ### 6.4 Anzeige „keine gültige Preisregel“
 
@@ -275,6 +317,15 @@ Löschen:
 
 ## 8. Spieltagsdetailansicht
 
+Die Detailansicht ist in dieser Reihenfolge gegliedert:
+
+1. Spieltag-Kopfdaten und Kennzahlen
+2. Erfasste Highlights einschließlich „Highlight hinzufügen“
+3. Mitglieder-Highlight-Raster
+4. Doppel-Shortlegs
+5. Beitragspflicht je Mitglied
+6. Doppel-Shortleg-Abrechnung
+
 ### 8.1 Kopfbereich
 
 Oben:
@@ -318,7 +369,7 @@ Für die Beitragspflicht ist keine Erfassung einzelner Spiele, Matches oder Legs
 
 ### 8.4 Ereignisliste und Werteingabe
 
-Unterhalb oder neben dem Raster befindet sich die Ereignisliste des Spieltags. Sie ist die primäre Erfassungs- und Bearbeitungsoberfläche.
+Unterhalb des Kopfbereichs befindet sich die Ereignisliste des Spieltags. Sie ist die primäre Erfassungs- und Bearbeitungsoberfläche.
 
 Spalten:
 
@@ -331,14 +382,14 @@ Spalten:
 
 Aktionen:
 
-- **Highlight hinzufügen:** öffnet einen Dialog mit Kategorie, Preisregel, konkretem Wert und Werfer
+- **Highlight hinzufügen:** öffnet einen Dialog mit Kategorie, Preisregel, konkretem Wert und Werfer. Doppel-Shortlegs werden ausschließlich hierüber mit der Art „Doppel-Shortleg“ erfasst.
 - **Highlight bearbeiten:** ändert Wert, Werfer oder Regel; die Berechnung wird sofort aktualisiert
 - **Highlight löschen:** mit Bestätigung; die Berechnung wird sofort aktualisiert
 
 Validierung:
 
 - Wert ist Pflicht und muss eine nicht-negative ganze Zahl sein
-- Wert muss genau einer Preisregel der Kategorie entsprechen
+- Wert muss genau einer Preisregel der Kategorie entsprechen, sofern kein beibehaltener Preis vorliegt
 - Werfer ist Pflicht
 - Bei Highscore/Highfinish und Einzel-Shortleg: genau ein Werfer
 - Bei Doppel-Shortleg: genau zwei unterschiedliche Werfer
@@ -346,13 +397,26 @@ Validierung:
 
 **Werferauswahl:**
 
-- Es können ausschließlich angelegte, nicht archivierte Mitglieder ausgewählt werden.
+- Es können ausschließlich angelegte, nicht archivierte und nicht gelöschte Mitglieder ausgewählt werden.
 - Mitglieder, die erst nach dem Anlegen des Spieltags angelegt wurden, dürfen ebenfalls ausgewählt werden.
 - Der Name des Werfers wird zum Zeitpunkt der Auswahl am Highlight gespeichert. Spätere Namensänderungen verändern diese historische Anzeige nicht.
 
+**Historische Werfer:**
+
+- Wurde ein Mitglied endgültig gelöscht und seine Highlights behalten, zeigt die Ereignisliste weiterhin den historischen Namen und kennzeichnet ihn mit „historische Werfer (Mitglied gelöscht)“.
+- In der Doppel-Shortleg-Tabelle wird jede Werferposition einzeln gekennzeichnet, sodass Doppel-Shortlegs mit einem oder zwei gelöschten Werfern korrekt dargestellt werden.
+- Im Bearbeitungsdialog eines historischen Highlights werden die Werfer als nicht auswählbare historische Angaben angezeigt. Der Highlight-Wert bleibt bearbeitbar; die Werfer können nicht erneut als aktive Mitglieder gewählt werden.
+- Im Erfassungsdialog erscheinen gelöschte Mitglieder nicht als Werferoption.
+
+**Beibehaltener Preis:**
+
+- Ein Highlight mit beibehaltetem Preis wird dezent mit dem Badge „beibehalten“ markiert.
+- Ein Tooltip erklärt die Herkunft aus einer früheren Regelzuordnung und die Möglichkeit einer späteren vollständigen Neuberechnung.
+- Der Preis bleibt auch sichtbar, wenn die ursprüngliche Regel inzwischen gelöscht wurde.
+
 **Wertänderung und Neuberechnung:**
 
-- Bei einer Änderung des konkreten Werts wird die Preiszuordnung neu ermittelt.
+- Bei einer Änderung des konkreten Werts wird die Preiszuordnung neu ermittelt; eine bestehende Preis-Beibehaltung wird beendet.
 - Fällt der neue Wert weiterhin in den Bereich der ursprünglich zugeordneten Regel, bleibt diese Regel maßgeblich, auch wenn sie inaktiv ist.
 - Andernfalls wird eine aktive Regel gesucht; gibt es keine, wird das Highlight als „keine gültige Preisregel“ markiert.
 - Die Oberfläche zeigt die Auswirkung vor dem Speichern an und wendet keinen stillschweigenden Ersatzpreis an.
@@ -361,12 +425,13 @@ Wenn kein passender Wert eingegeben wird oder keine Regel passt, wird nicht stil
 
 ### 8.5 Doppel-Shortleg-Bereich
 
-Unterhalb des Einzel-Rasters erscheint ein eigener Bereich für Doppel-Shortlegs:
+Der Bereich für Doppel-Shortlegs zeigt die erfassten Ereignisse:
 
-- pro Ereignis: Shortleg-Preisregel, konkreter Wert (Dartanzahl), genau zwei unterschiedliche Werfer
-- mehrere Doppel-Shortlegs derselben Regel müssen erfassbar sein
+- pro Ereignis: Shortleg-Preisregel bzw. beibehaltener Preis, konkreter Wert (Dartanzahl), genau zwei unterschiedliche Werfer
+- mehrere Doppel-Shortlegs derselben Regel sind erfassbar
 - jedes Doppel-Shortleg ist genau ein Ereignis
-- die Oberfläche muss klar vermeiden, dass ein Doppel-Shortleg versehentlich als zwei Einzel-Shortlegs gezählt wird
+- die Oberfläche vermeidet klar, dass ein Doppel-Shortleg versehentlich als zwei Einzel-Shortlegs gezählt wird
+- es gibt keine separate Schaltfläche „Doppel-Shortleg hinzufügen“; ein Hinweis verweist auf „Highlight hinzufügen“ mit der Art „Doppel-Shortleg“
 
 **Abrechnungsoption:**
 
@@ -403,7 +468,7 @@ Folgende Auswertungen müssen als PDF exportiert werden können:
    - Highlightsummen
    - Gesamtbetrag
    - Erstellungsdatum
-   - Hinweis, falls Summen wegen unzugeordneter Highlights unvollständig sind
+   - Hinweis, falls Summen wegen ungeordneter Highlights unvollständig sind
 
 2. **Abrechnung einzelner Spieltage**
    - Spieltagsdaten
@@ -422,6 +487,7 @@ Folgende Auswertungen müssen als PDF exportiert werden können:
    - alle Spieltage
    - alle Highlight-Ereignisse mit Werfer(n), Wert, Regel und Preis
    - Highlights ohne gültige Preisregel werden als solche ausgewiesen
+   - beibehaltene Preise werden als solche ausgewiesen
    - Gesamtsummen
 
 PDFs müssen lesbar und druckbar sein. Beträge in deutscher Darstellung (z. B. `12,30 €`), Datumsangaben im Format `05.12.2026`.
@@ -442,21 +508,23 @@ Fehler verständlich und handlungsorientiert anzeigen:
 - Regel kann nur nach Entscheidung über die betroffenen Highlights gelöscht werden
 - Spieltag enthält Daten und kann nur nach zusätzlicher Bestätigung gelöscht werden
 - Mitglied kann nur nach Auswahl der Austrittsoption A oder B archiviert werden
+- Mitglied kann nur nach Auswahl einer Löschstrategie endgültig gelöscht werden
 
 Bestätigungen mit Auswirkungsanzeige:
 
-- Preis- oder Bereichsänderung mit betroffenen Highlights
+- Preis-, Bereichs-, Kategorie- oder Statusänderung mit betroffenen Highlights
 - Preisregel-Löschung mit betroffenen Highlights
 - Löschen eines Spieltags mit Daten
 - Löschen eines Highlights
 - Archivieren eines Mitglieds mit Auswirkungen
+- Endgültiges Löschen eines Mitglieds mit einer der beiden Strategien
 - Änderung der Doppel-Shortleg-Option auf einem Spieltag mit bestehenden Doppel-Shortlegs
 
 ## 11. Automatisches Speichern und Status
 
 - Alle Änderungen werden automatisch und unmittelbar gespeichert.
 - Es gibt keinen manuellen Speichern-Button.
-- Die Datenbank speichert Änderungen transaktional. Massen-Neuberechnungen nach Preisänderungen erfolgen in einer Transaktion.
+- Die Datenbank speichert Änderungen transaktional. Massen-Neuberechnungen nach Preisänderungen und Mitgliederlöschungen erfolgen in einer Transaktion.
 - Ein sichtbarer Status zeigt „Gespeichert“, „Speichert …“ oder „Speichern fehlgeschlagen“.
 - Bei einem Speicherfehler müssen die betroffenen Eingaben sichtbar als nicht gespeichert gekennzeichnet werden; die Anwendung darf keinen Erfolg vortäuschen.
 - Beim Profilwechsel oder Schließen darf es keine ungesicherten Änderungen geben, die stillschweigend verloren gehen.
@@ -471,3 +539,5 @@ Bestätigungen mit Auswirkungsanzeige:
 - Klare Lade-/Speicherzustände.
 - Keine abgeschnittenen Tabellen bei vielen Mitgliedern/Regeln; horizontales Scrollen oder geeignete Layouts.
 - Leere Zustände mit verständlichen Hinweisen.
+- Die obere Leiste bricht auf schmalen Ansichten um, sodass Theme-Umschalter und Speicherstatus nicht abgeschnitten werden.
+- Tabellenaktionen stehen in einem kompakten Raster; Löschen-Schaltflächen sind rot umrandet statt flächig gefüllt.

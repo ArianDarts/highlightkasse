@@ -1,3 +1,7 @@
+import {
+  effectiveRuleId,
+  hasRetainedPrice
+} from "./retention";
 import type { Category, Season } from "./types";
 
 export interface RuleCount {
@@ -91,10 +95,11 @@ export function calculateHighlightStatistics(
       doubleShortlegs += 1;
     }
 
-    if (event.ruleId === null) {
+    const ruleId = effectiveRuleId(event);
+    if (ruleId === null) {
       unassignedEventIds.push(event.id);
     } else {
-      byRule.set(event.ruleId, (byRule.get(event.ruleId) ?? 0) + 1);
+      byRule.set(ruleId, (byRule.get(ruleId) ?? 0) + 1);
     }
 
     byGameDay.set(
@@ -103,6 +108,12 @@ export function calculateHighlightStatistics(
     );
 
     for (const thrower of event.throwers) {
+      // Historische Werfer nach einer Mitgliedslöschung haben keinen
+      // Mitgliedsbezug mehr. Das Highlight bleibt in den Gesamtzahlen
+      // enthalten, wird aber keinem Mitglied mehr persönlich zugerechnet.
+      if (thrower.memberId === null) {
+        continue;
+      }
       byThrower.set(
         thrower.memberId,
         (byThrower.get(thrower.memberId) ?? 0) + 1
@@ -176,6 +187,9 @@ export function calculateMemberStatistics(
 
   for (const event of events) {
     for (const thrower of event.throwers) {
+      if (thrower.memberId === null) {
+        continue;
+      }
       const row = rows.get(thrower.memberId);
       if (!row) {
         continue;
@@ -189,16 +203,15 @@ export function calculateMemberStatistics(
         row.doubleShortlegs += 1;
       }
 
-      if (event.ruleId === null) {
+      const ruleId = effectiveRuleId(event);
+      if (ruleId === null) {
         row.unassignedCount += 1;
       } else {
-        const existing = row.byRule.find(
-          (entry) => entry.ruleId === event.ruleId
-        );
+        const existing = row.byRule.find((entry) => entry.ruleId === ruleId);
         if (existing) {
           existing.count += 1;
         } else {
-          row.byRule.push({ ruleId: event.ruleId, count: 1 });
+          row.byRule.push({ ruleId, count: 1 });
         }
       }
     }
@@ -211,7 +224,8 @@ export function calculateMemberStatistics(
         byRule: [...row.byRule].sort((a, b) => a.ruleId - b.ruleId)
       }))
       .sort((a, b) => a.memberId - b.memberId),
-    unassignedCount: events.filter((event) => event.ruleId === null).length
+    unassignedCount: events.filter((event) => effectiveRuleId(event) === null)
+      .length
   };
 }
 
@@ -239,7 +253,8 @@ const CATEGORY_ORDER: Record<Category, number> = {
 /**
  * Anzahl der Highlights je Preisregel. Regeln ohne Treffer bleiben mit
  * `count = 0` enthalten, damit die Statistik vollständig bleibt.
- * Nicht zuordenbare Highlights werden separat gezählt.
+ * Beibehaltene Highlights mit gelöschter Regel erhalten eine Zeile aus ihrer
+ * Momentaufnahme. Nicht zuordenbare Highlights werden separat gezählt.
  */
 export function calculateRuleStatistics(
   season: Season,
@@ -247,34 +262,73 @@ export function calculateRuleStatistics(
 ): RuleStatisticsResult {
   const events = filterHighlights(season, filter);
   const counts = new Map<number, number>();
+  const retainedRules = new Map<
+    number,
+    {
+      category: Category;
+      rangeMin: number;
+      rangeMax: number;
+      pricePerPayerCents: number;
+    }
+  >();
   let unassignedCount = 0;
 
   for (const event of events) {
-    if (event.ruleId === null) {
+    const ruleId = effectiveRuleId(event);
+    if (ruleId === null) {
       unassignedCount += 1;
-    } else {
-      counts.set(event.ruleId, (counts.get(event.ruleId) ?? 0) + 1);
+      continue;
+    }
+
+    counts.set(ruleId, (counts.get(ruleId) ?? 0) + 1);
+
+    // Eine beibehaltene Zuordnung kann auf eine gelöschte Regel verweisen.
+    // Damit die Statistik vollständig bleibt, wird für sie eine Zeile aus der
+    // Momentaufnahme des Highlights erzeugt.
+    if (
+      hasRetainedPrice(event) &&
+      event.retainedRuleId === ruleId &&
+      !season.priceRules.some((rule) => rule.id === ruleId) &&
+      !retainedRules.has(ruleId)
+    ) {
+      retainedRules.set(ruleId, {
+        category: event.retainedCategory ?? event.category,
+        rangeMin: event.retainedRangeMin ?? 0,
+        rangeMax: event.retainedRangeMax ?? event.retainedRangeMin ?? 0,
+        pricePerPayerCents: event.retainedPricePerPayerCents ?? 0
+      });
     }
   }
 
+  const rows: RuleStatisticsRow[] = [
+    ...season.priceRules.map((rule) => ({
+      ruleId: rule.id,
+      category: rule.category,
+      rangeMin: rule.rangeMin,
+      rangeMax: rule.rangeMax,
+      pricePerPayerCents: rule.pricePerPayerCents,
+      active: rule.active,
+      count: counts.get(rule.id) ?? 0
+    })),
+    ...[...retainedRules.entries()].map(([ruleId, retained]) => ({
+      ruleId,
+      category: retained.category,
+      rangeMin: retained.rangeMin,
+      rangeMax: retained.rangeMax,
+      pricePerPayerCents: retained.pricePerPayerCents,
+      active: false,
+      count: counts.get(ruleId) ?? 0
+    }))
+  ];
+
   return {
-    rules: season.priceRules
-      .map((rule) => ({
-        ruleId: rule.id,
-        category: rule.category,
-        rangeMin: rule.rangeMin,
-        rangeMax: rule.rangeMax,
-        pricePerPayerCents: rule.pricePerPayerCents,
-        active: rule.active,
-        count: counts.get(rule.id) ?? 0
-      }))
-      .sort(
-        (a, b) =>
-          CATEGORY_ORDER[a.category] - CATEGORY_ORDER[b.category] ||
-          a.rangeMin - b.rangeMin ||
-          a.rangeMax - b.rangeMax ||
-          a.ruleId - b.ruleId
-      ),
+    rules: rows.sort(
+      (a, b) =>
+        CATEGORY_ORDER[a.category] - CATEGORY_ORDER[b.category] ||
+        a.rangeMin - b.rangeMin ||
+        a.rangeMax - b.rangeMax ||
+        a.ruleId - b.ruleId
+    ),
     unassignedCount
   };
 }

@@ -12,6 +12,7 @@ import {
   deleteGameDay as deleteGameDayDomain,
   type Season
 } from "../../domain";
+import { initializeTheme, THEME_STORAGE_KEY } from "../theme";
 import {
   ProfileSession,
   type CreateProfileRequest,
@@ -297,5 +298,52 @@ describe("AppShell – Persistenzanbindung", () => {
     expect(gateway.season.priceRules).toHaveLength(0);
     expect(gateway.season.highlights).toHaveLength(1);
     expect(gateway.season.highlights[0].ruleId).toBeNull();
+  });
+
+  it("wendet beide Themes auf Shell, Seiten und Dialoge an", async () => {
+    window.localStorage.clear();
+    initializeTheme();
+    const gateway = new MemoryGateway(emptySeason());
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const user = userEvent.setup();
+
+    render(<AppShell session={session} onCloseProfile={() => undefined} />);
+
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+
+    await user.click(screen.getByRole("button", { name: "Mitglieder" }));
+    await user.click(
+      screen.getByRole("button", { name: "Mitglied hinzufügen" })
+    );
+    const lightDialog = screen.getByRole("dialog", {
+      name: "Mitglied hinzufügen"
+    });
+    expect(lightDialog).toBeInTheDocument();
+    await user.click(
+      within(lightDialog).getByRole("button", { name: "Abbrechen" })
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Dark Mode aktivieren" })
+    );
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    expect(document.documentElement.style.colorScheme).toBe("dark");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+
+    await user.click(screen.getByRole("button", { name: "Preisliste" }));
+    await user.click(screen.getByRole("button", { name: "Regel hinzufügen" }));
+    const darkDialog = screen.getByRole("dialog", {
+      name: "Regel hinzufügen: Highscore"
+    });
+    expect(darkDialog).toBeInTheDocument();
+    await user.click(
+      within(darkDialog).getByRole("button", { name: "Abbrechen" })
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Light Mode aktivieren" })
+    );
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
   });
 });
