@@ -1232,7 +1232,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "highlightkasse"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "highlightkasse-persistence",
  "rusqlite",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "highlightkasse-persistence"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "rusqlite",
  "serde",
