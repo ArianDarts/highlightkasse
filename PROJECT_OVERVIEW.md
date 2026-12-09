@@ -104,12 +104,13 @@ Ein Mitglied muss nicht zwingend beitragspflichtig sein, um als Werfer ausgewäh
 
 Die verbindlichen Regeln stehen vollständig in `BUSINESS_RULES.md`. Bei Unklarheiten hat dieses Dokument Vorrang vor technischen Annahmen.
 
-## 7. Umfang von Version 1.1.0
+## 7. Umfang von Version 1.2.0
 
-### 7.1 Bestandteil von Version 1.1.0
+### 7.1 Bestandteil von Version 1.2.0
 
 - Startansicht und Profilverwaltung
 - neue Saison anlegen, bestehende `.hkc`-Datei öffnen, Datei wechseln
+- Mannschaft nachträglich umbenennen, ohne den Speicherort der Datei zu ändern
 - Migration bestehender Profile von Schema-Version 1 auf Schema-Version 2
 - Mitglieder hinzufügen, bearbeiten, archivieren, reaktivieren und endgültig löschen
 - Mitglieder-Snapshots pro Spieltag
@@ -122,8 +123,10 @@ Die verbindlichen Regeln stehen vollständig in `BUSINESS_RULES.md`. Bei Unklarh
 - Regel-Löschung mit den Strategien „Highlights löschen“, „Highlights neu bewerten“ und „Bisherige Preise beibehalten“
 - Vorschauen für Regeländerungen, Regel-Löschungen und Mitgliederlöschungen
 - Spieltage anlegen, bearbeiten, sortieren und endgültig löschen
+- Beitragspflicht je Mitglied für jeden Spieltag individuell ändern
 - Highlights mit konkreten Werten erfassen, bearbeiten und löschen
-- Einzel- und Doppel-Shortlegs
+- mehrere Highlights in einem Vorgang anlegen (`Anzahl`, Standard 1)
+- Einzel- und Doppel-Shortlegs, auch als Mehrfachanlage mit denselben Werfern
 - Kennzeichnung von Highlights ohne gültige Preisregel und unvollständiger Summen
 - Kennzeichnung beibehaltener Preise und historischer Werfer
 - automatische Beitragsberechnung in Integer-Cent
@@ -134,7 +137,7 @@ Die verbindlichen Regeln stehen vollständig in `BUSINESS_RULES.md`. Bei Unklarh
 - automatisches, transaktionales Speichern
 - portable `.hkc`-Dateien
 
-### 7.2 Nicht Bestandteil von Version 1.1.0
+### 7.2 Nicht Bestandteil von Version 1.2.0
 
 - Zahlungsverwaltung (erfasste Zahlungen, Teilzahlungen, offene Forderungen, Guthaben, Stornierungen)
 - allgemeine Anwesenheitskontrolle (keine Erfassung einzelner Spiele, Matches oder Legs)

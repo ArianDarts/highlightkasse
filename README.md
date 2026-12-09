@@ -1,4 +1,4 @@
-# Highlightkasse 1.1.0
+# Highlightkasse 1.2.0
 
 Highlightkasse ist eine offlinefähige Desktop-Anwendung für die
 mannschaftsinterne Darts-Highlightkasse einer Liga-Saison. Sie berechnet
@@ -10,9 +10,24 @@ Mitglieder, Preisregeln, Spieltage, Highlights und alle Auswertungen. Sie ist
 portabel und kann kopiert, gesichert oder an ein anderes Gerät weitergegeben
 werden.
 
-> **Entwicklungsstand:** Die Dokumentation beschreibt den Funktionsstand 1.1.0.
-> Die technische Versionsnummer in `package.json`, `src-tauri/tauri.conf.json`
-> und `src-tauri/Cargo.toml` bleibt bis zur Freigabe bewusst auf `1.0.0`.
+> **Versionsstand:** Die Dokumentation beschreibt den Funktionsstand 1.2.0.
+> Die technische Versionsnummer ist in `package.json`, `package-lock.json`,
+> `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` und den Cargo-Lockdateien
+> konsistent auf `1.2.0` gesetzt.
+
+## Was ist neu in 1.2.0
+
+- **Mannschaft nachträglich umbenennen:** Der Profilname lässt sich über die
+  Kopfzeile ändern. Der Speicherort der `.hkc`-Datei bleibt dabei unverändert.
+- **Mehrere Highlights in einem Vorgang:** Der Dialog „Highlight hinzufügen“
+  hat ein Feld **Anzahl** (Standard 1). Bei Doppel-Shortlegs entstehen daraus
+  mehrere eigenständige Ereignisse mit denselben zwei Werfern.
+- **Beitragspflicht je Spieltag:** In der Spieltagsansicht lässt sich für jedes
+  Mitglied mit vorhandenem Spieltag-Snapshot festlegen, ob es an genau diesem
+  Spieltag beitragspflichtig ist. Abgewählte Mitglieder zahlen keinen Beitrag,
+  bleiben aber als Werfer wählbar.
+- **Preisliste:** Die Ausrichtung der Tabellenzeilen wurde korrigiert; die
+  Bereichszelle nutzt wieder die reguläre Tabellenstruktur.
 
 ## Was ist neu in 1.1.0
 
@@ -47,7 +62,7 @@ Installation:
 1. Den Installer aus dem GitHub-Actions-Artefakt bzw. dem GitHub-Release
    starten, z. B. `Highlightkasse_<Version>_x64-setup.exe` (NSIS).
    Die Versionsnummer im Dateinamen entspricht der technischen
-   Projektversion; bis zur Freigabe von 1.1.0 ist das `1.0.0`.
+   Projektversion (1.2.0).
 2. Der Installer richtet die Anwendung für den aktuellen Benutzer ein. Eine
    Administratorfreigabe ist nicht erforderlich.
 3. Die WebView2-Laufzeit ist im Installer offline enthalten. Windows 11 bringt
@@ -90,6 +105,8 @@ Saison-Daten.
 
 - **Gesamtübersicht:** Saisonabrechnung je Mitglied, Spieltagsübersicht,
   Filter und Statistik sowie die vier PDF-Exporte.
+- **Kopfzeile:** Über „Mannschaft umbenennen“ lässt sich der Profilname
+  nachträglich ändern; der Speicherort der `.hkc`-Datei bleibt unverändert.
 - **Mitglieder:** Mitglieder anlegen, bearbeiten und archivieren
   (Austrittsoption A oder B), reaktivieren oder endgültig löschen. Beim
   endgültigen Löschen wird gewählt, ob die zugehörigen Highlights mitgelöscht
@@ -99,8 +116,11 @@ Saison-Daten.
   zwischen „Alle Highlights aktualisieren“ und „Bisherige Preise beibehalten“
   entschieden. Beim Löschen stehen drei Strategien zur Verfügung.
 - **Spieltage:** Spieltage anlegen, sortieren, Highlights erfassen und
-  Doppel-Shortlegs als ein Ereignis mit zwei Werfern verwalten. Beibehaltene
-  Preise und historische Werfer gelöschter Mitglieder werden gekennzeichnet.
+  Doppel-Shortlegs als ein Ereignis mit zwei Werfern verwalten. Im Dialog
+  „Highlight hinzufügen“ legt das Feld **Anzahl** mehrere eigenständige
+  Ereignisse auf einmal an; bei Doppel-Shortlegs bleiben die zwei Werfer je
+  Ereignis gleich. Beibehaltene Preise und historische Werfer gelöschter
+  Mitglieder werden gekennzeichnet.
 - **Theme:** Über den Umschalter in der Startansicht bzw. der oberen Leiste
   wird zwischen Light und Dark Mode gewechselt. Light ist der Standard; die
   Auswahl wird lokal unter `highlightkasse.theme.v1` gespeichert. Sie ist
@@ -112,6 +132,28 @@ Ein Doppel-Shortleg hat genau zwei Abrechnungsoptionen:
   beitragspflichtigen Mitglieder zahlen den vollen Preis.
 - **Option B – Hälfte je Werfer:** Beide Werfer zahlen jeweils die aufgerundete
   Hälfte, die übrigen den vollen Preis.
+
+### Beitragspflicht je Spieltag
+
+Am Ende der Spieltagsansicht steht der Bereich **„Beitragspflicht an diesem
+Spieltag“**. Er zeigt eine Checkbox für jedes Mitglied, für das am Spieltag ein
+`GameDayMember`-Snapshot existiert:
+
+- **Angehakt:** Das Mitglied ist an diesem Spieltag beitragspflichtig.
+- **Nicht angehakt:** Das Mitglied zahlt an diesem Spieltag keinen Beitrag.
+  Es bleibt aber als Werfer auswählbar und kann weiterhin Highlights erzielen.
+- **Standard:** Neue Spieltage übernehmen aktive Mitglieder sowie archivierte
+  Mitglieder mit Austrittsoption A mit angehakter Checkbox. Archivierte
+  Mitglieder mit vorhandenem Option-A-Snapshot werden in der Liste mit
+  „ehemaliges Mitglied“ angezeigt.
+- **Geltungsbereich:** Die Änderung betrifft ausschließlich den geöffneten
+  Spieltag und wird sofort gespeichert.
+- **Spätere Mitglieder:** Nachträglich angelegte Mitglieder erhalten keinen
+  Eintrag in älteren Spieltagen und erscheinen dort auch nicht in dieser Liste.
+  Die Namen stammen aus dem damaligen Snapshot, nicht aus dem aktuellen
+  Mitgliedsnamen.
+- **Preise:** Änderungen an der Beitragspflicht verändern keine
+  Preiszuordnungen und keine beibehaltenen Preise.
 
 ## Preise, Regeln und Historie
 
@@ -175,3 +217,4 @@ nachvollziehbar ausgewiesen.
 - `UI_DESIGN.md`, `DATA_MODEL.md`, `TECHNICAL_REQUIREMENTS.md`,
   `TEST_PLAN.md` – Spezifikation
 - `docs/WORKLOG_1.1.0.md` – Arbeitsprotokoll der Version 1.1.0
+- `docs/PLAN_1.2.0.md` – Umsetzungsstand und manuelle Prüfliste für 1.2.0

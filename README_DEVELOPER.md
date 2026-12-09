@@ -114,7 +114,8 @@ src-tauri/
   persistence-core/          SQLite, Schema V2, Profile, Exporte (eigenes Crate)
   tauri.conf.json            Fenster, Bundle, Windows-Installer
 docs/
-  WORKLOG_1.1.0.md           Umsetzungsprotokoll WP1–WP12
+  WORKLOG_1.1.0.md           Umsetzungsprotokoll WP1–WP12 (Version 1.1.0)
+  PLAN_1.2.0.md              Umsetzungsstand und Prüfliste Version 1.2.0
 ```
 
 ## Architekturregeln
@@ -158,8 +159,8 @@ native Profil-Metadaten aus `CARGO_PKG_VERSION`. Anschließend `cargo check`
 ausführen, damit `Cargo.lock` aktualisiert wird.
 
 Der Tag-Workflow akzeptiert nur Tags der Form `v<Version>` und prüft die
-Übereinstimmung mit `package.json`. Für den Entwicklungsstand 1.1.0 bleibt die
-Version bis zur Freigabe bewusst auf `1.0.0`.
+Übereinstimmung mit `package.json`. Für den Entwicklungsstand 1.2.0 sind alle
+Versionsangaben konsistent auf `1.2.0` gesetzt.
 
 ## Datenbank und Profile
 
@@ -187,11 +188,20 @@ Version bis zur Freigabe bewusst auf `1.0.0`.
 - `src/domain/__tests__/memberDeletion.test.ts` prüft beide
   Mitgliederlöschstrategien, historische Werfer und doppelte Shortlegs.
 - `src/ui/theme.test.tsx` prüft Light/Dark, Speicherung und Wiederherstellung.
+- `src/application/__tests__/v12Regression.test.ts` prüft das Zusammenspiel
+  von Teamumbenennung, Mehrfachanlage, Beitragspflicht und Preisbeibehaltung
+  über Speichern und Wiederöffnen.
 - `src/application/__tests__/pdfExport.test.ts` prüft alle vier PDF-Arten,
-  Umlaute, Eurozeichen, Seitenumbrüche und unvollständige Summen mit PDF.js.
+  Umlaute, Eurozeichen, Seitenumbrüche, unvollständige Summen sowie
+  Batch-Doppel-Shortlegs und Beitragspflicht mit PDF.js.
 - `src-tauri/persistence-core/tests/profile_integration.rs` prüft Anlegen,
   Speichern, Schließen, erneutes Öffnen, Isolation, Kaskaden,
   Schema-Migration und beibehaltene Preise.
+
+Die Rust-Persistenztests sind in der lokalen Fedora-Umgebung nicht ausführbar,
+weil kein C-Compiler (`cc`) vorhanden ist (`error: linker 'cc' not found`).
+Maßgeblich sind die CI und die Windows-Toolchain; es wird nicht behauptet, dass
+sie lokal erfolgreich gelaufen sind.
 
 ## Bekannte Einschränkungen
 

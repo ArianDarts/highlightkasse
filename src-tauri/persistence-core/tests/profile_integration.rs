@@ -318,6 +318,34 @@ fn save_close_reopen_restores_the_full_season() {
     assert_eq!(manager.load_season().unwrap(), season);
 }
 
+#[test]
+fn renamed_profile_name_persists_without_changing_the_file_path() {
+    let directory = TempDirectory::new();
+    let path = directory.path("umbenannt.hkc");
+    let mut manager = create_manager();
+    manager
+        .create(
+            &path,
+            "Alte Mannschaft",
+            Some("2026/27"),
+            DoubleBillingMode::ExemptBoth,
+            false,
+        )
+        .unwrap();
+
+    let mut season = manager.load_season().unwrap();
+    season.profile.profile_name = "Neue Mannschaft".to_string();
+    manager.save_season(&season).unwrap();
+
+    manager.close();
+    manager.open(&path).unwrap();
+
+    let reloaded = manager.load_season().unwrap();
+    assert_eq!(reloaded.profile.profile_name, "Neue Mannschaft");
+    assert_eq!(reloaded.profile.season_label.as_deref(), Some("2026/27"));
+    assert!(path.exists());
+}
+
 // ---------------------------------------------------------------------------
 // 6. Zweites Profil öffnen und Isolation prüfen
 // ---------------------------------------------------------------------------

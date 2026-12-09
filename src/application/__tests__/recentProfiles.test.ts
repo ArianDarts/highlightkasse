@@ -51,6 +51,33 @@ describe("Zuletzt verwendete Profile", () => {
     );
   });
 
+  it("aktualisiert den Namen eines bekannten Eintrags ohne Reihenfolge zu ändern", () => {
+    const storage = memoryStorage();
+    const store = createRecentProfileStore(storage);
+    store.record(entry("/a.hkc"));
+    store.record(entry("/b.hkc"));
+
+    const updated = store.updateName("/a.hkc", "Neue Mannschaft", "2027/28");
+
+    expect(updated.map((item) => item.path)).toEqual(["/b.hkc", "/a.hkc"]);
+    expect(updated[1]).toMatchObject({
+      path: "/a.hkc",
+      profileName: "Neue Mannschaft",
+      seasonLabel: "2027/28",
+      lastOpenedAt: entry("/a.hkc").lastOpenedAt
+    });
+    expect(store.load()).toEqual(updated);
+  });
+
+  it("lässt unbekannte Pfade beim Umbenennen unverändert", () => {
+    const store = createRecentProfileStore(memoryStorage());
+    store.record(entry("/a.hkc"));
+
+    expect(store.updateName("/b.hkc", "Neue Mannschaft", null)).toEqual([
+      entry("/a.hkc")
+    ]);
+  });
+
   it("ignoriert defekte gespeicherte Daten", () => {
     const store = createRecentProfileStore(
       memoryStorage(

@@ -96,6 +96,9 @@ Zusätzliche Tests:
 - Es gibt keine allgemeine Anwesenheitskontrolle.
 - Ein Mitglied ist am Spieltag abwesend, bleibt aber beitragspflichtig. Es muss weiterhin für alle fremden Highlights seinen Beitrag leisten.
 - Die Beitragspflicht ergibt sich aus dem Beitragspflichten-Snapshot des Spieltags.
+- Die Beitragspflicht eines vorhandenen Snapshot-Eintrags kann in der Spieltagsansicht über eine Checkbox geändert werden. Angehakt bedeutet beitragspflichtig, nicht angehakt bedeutet kein Beitrag an genau diesem Spieltag.
+- Neue Spieltage übernehmen aktive Mitglieder sowie archivierte Mitglieder mit Austrittsoption A standardmäßig als beitragspflichtig. Archivierte Mitglieder mit vorhandenem Option-A-Snapshot erscheinen in der Checkbox-Liste.
+- Ein nicht beitragspflichtiges Mitglied zahlt für fremde Highlights nichts, bleibt aber als Werfer auswählbar und kann eigene Highlights erzielen.
 - Es gibt kein Kennzeichen „mindestens ein Spiel bestritten“; für die Austrittsoption B ist keine Erfassung einzelner Spiele, Matches oder Legs erforderlich.
 
 ## 5. Mitglieder-Snapshots, Archivierung, Reaktivierung und Löschung
@@ -105,7 +108,7 @@ Zusätzliche Tests:
 - Beim Anlegen eines Spieltags werden die zu diesem Zeitpunkt geführten Mitglieder übernommen.
 - Ein neu angelegtes Mitglied wird nicht automatisch in bereits angelegte Spieltage aufgenommen.
 - Ein neu angelegtes Mitglied darf aber auf einem bereits angelegten Spieltag als Werfer ausgewählt werden.
-- Bereits angelegte Spieltage bleiben hinsichtlich ihrer Mitglieder unverändert, außer durch die ausdrücklich definierte Archivierung (5.2) oder eine endgültige Mitgliedslöschung (5.5).
+- Bereits angelegte Spieltage bleiben hinsichtlich ihrer Mitglieder unverändert, außer durch die ausdrücklich definierte Archivierung (5.2), die manuelle Anpassung der Beitragspflicht in der Spieltagsansicht oder eine endgültige Mitgliedslöschung (5.5).
 - Eine Namensänderung verändert den `display_name_snapshot` bereits angelegter Spieltage nicht.
 - Neue Spieltage verwenden den aktuellen Namen.
 - Ein archiviertes Mitglied bleibt in historischen Spieltagen und Highlights erhalten.
@@ -316,7 +319,7 @@ Zusätzliche Tests:
 
 ## 11. Abnahmekriterien
 
-Version 1.1.0 gilt erst als fertig, wenn:
+Version 1.2.0 gilt erst als fertig, wenn:
 
 - alle Kernfunktionen vorhanden sind,
 - alle fachlichen Tests bestanden sind,
@@ -326,6 +329,10 @@ Version 1.1.0 gilt erst als fertig, wenn:
 - alle drei Regel-Löschstrategien getestet sind,
 - beide Mitgliederlöschstrategien inklusive historischer Werfer und doppelter Shortlegs getestet sind,
 - Light- und Dark-Theme getestet sind,
+- die nachträgliche Teamumbenennung inklusive Speichern und Wiederöffnen getestet ist,
+- die Mehrfachanlage von Einzel- und Doppel-Highlights getestet ist,
+- die Beitragspflicht je Spieltag inklusive Abwahl, Persistenz und Werferauswahl getestet ist,
+- die Preisliste bei mehreren Regeln korrekt ausgerichtet ist,
 - der Windows-Build im GitHub-Actions-Workflow erfolgreich erstellt wurde,
 - der NSIS-Installer als Workflow-Artefakt bereitsteht,
 - der Tag-Workflow `v*` die Version prüft und ein GitHub-Release mit Installer erzeugen kann,

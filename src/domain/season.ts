@@ -13,6 +13,7 @@ import {
   createSingleHighlight as createSingleHighlightRecord,
   updateHighlightThrowers,
   updateHighlightValue as updateHighlightValueRecord,
+  validateEventConfiguration,
   type DoubleShortlegInput,
   type SingleHighlightInput
 } from "./highlights";
@@ -35,6 +36,7 @@ import {
   applyPriceRuleActivation,
   applyPriceRuleUpdate,
   applyRuleDeletion,
+  assertValidHighlightValue,
   createPriceRule as createPriceRuleRecord,
   recalculateNonRetainedHighlights,
   type PriceRuleInput,
@@ -43,7 +45,9 @@ import {
   type RuleDeletionStrategy
 } from "./priceRules";
 import type {
+  Category,
   DoubleBillingMode,
+  EventType,
   GameDay,
   HighlightEvent,
   Season,
@@ -95,6 +99,31 @@ export function createTeamProfile(
     defaultDoubleBillingMode: input.defaultDoubleBillingMode ?? "exempt_both",
     createdAt: input.createdAt ?? now,
     updatedAt: input.updatedAt ?? now
+  };
+}
+
+/**
+ * Benennt die Mannschaft um. Der Speicherort der `.hkc`-Datei und die
+ * Saisonbezeichnung bleiben unverändert; nur der interne Profilname wird
+ * ersetzt.
+ */
+export function renameTeamProfile(
+  season: Season,
+  profileName: string,
+  now = new Date().toISOString()
+): Season {
+  const trimmed = profileName.trim();
+  if (trimmed.length === 0) {
+    throw new DomainError("INVALID_INPUT", "Der Profilname ist Pflicht.");
+  }
+
+  return {
+    ...season,
+    profile: {
+      ...season.profile,
+      profileName: trimmed,
+      updatedAt: now
+    }
   };
 }
 
@@ -307,6 +336,44 @@ export function setGameDayDoubleBillingMode(
       candidate.id === gameDayId ? updated : candidate
     )
   };
+}
+
+/**
+ * Ändert ausschließlich die Beitragspflicht eines Mitglieds an einem Spieltag.
+ *
+ * Der vorhandene `GameDayMember`-Snapshot bleibt in allen übrigen Feldern
+ * unverändert. Andere Spieltage, Mitglieder, Highlights und Preiszuordnungen
+ * bleiben vollständig unberührt. Nicht beitragspflichtige Mitglieder dürfen
+ * weiterhin als Werfer auftreten; die Beitragspflicht wirkt ausschließlich in
+ * der Abrechnung.
+ */
+export function setGameDayMemberLiability(
+  season: Season,
+  gameDayId: number,
+  memberId: number,
+  isLiable: boolean
+): Season {
+  getGameDayOrThrow(season, gameDayId);
+
+  const index = season.gameDayMembers.findIndex(
+    (snapshot) =>
+      snapshot.gameDayId === gameDayId && snapshot.memberId === memberId
+  );
+  if (index < 0) {
+    throw new DomainError(
+      "NOT_FOUND",
+      "Der Beitragspflicht-Snapshot des Mitglieds für diesen Spieltag wurde nicht gefunden.",
+      { gameDayId, memberId }
+    );
+  }
+
+  const gameDayMembers = [...season.gameDayMembers];
+  gameDayMembers[index] = {
+    ...gameDayMembers[index],
+    isLiable
+  };
+
+  return { ...season, gameDayMembers };
 }
 
 /**
@@ -529,6 +596,69 @@ export function addDoubleShortleg(
   );
 
   return { ...season, highlights: [...season.highlights, event] };
+}
+
+export interface AddHighlightsInput {
+  gameDayId: number;
+  category: Category;
+  eventType: EventType;
+  numericValue: number;
+  /** Ein Werfer bei `single`, genau zwei verschiedene Werfer bei `double`. */
+  throwerMemberIds: readonly number[];
+  /** Anzahl eigenständiger Ereignisse. Standard: 1. */
+  count?: number;
+}
+
+/**
+ * Legt mehrere identische Highlights in einem Vorgang an.
+ *
+ * Jedes Ereignis erhält eine eigene ID und wird über die bestehende
+ * Einzelanlage erzeugt. Dadurch gelten unverändert alle Werfer-, Wert- und
+ * Preisregelprüfungen. Die Eingaben werden vor der Erzeugung validiert; bei
+ * einem Fehler wird kein neuer Saisonstand zurückgegeben.
+ */
+export function addHighlights(
+  season: Season,
+  input: AddHighlightsInput
+): Season {
+  const count = input.count ?? 1;
+  assertValidHighlightCount(count);
+  getGameDayOrThrow(season, input.gameDayId);
+  assertValidHighlightValue(input.numericValue);
+  validateEventConfiguration(
+    input.category,
+    input.eventType,
+    input.throwerMemberIds
+  );
+
+  let next = season;
+  for (let index = 0; index < count; index += 1) {
+    next =
+      input.eventType === "single"
+        ? addSingleHighlight(next, {
+            gameDayId: input.gameDayId,
+            category: input.category,
+            numericValue: input.numericValue,
+            throwerMemberId: input.throwerMemberIds[0]
+          })
+        : addDoubleShortleg(next, {
+            gameDayId: input.gameDayId,
+            numericValue: input.numericValue,
+            throwerMemberIds: input.throwerMemberIds
+          });
+  }
+
+  return next;
+}
+
+function assertValidHighlightCount(count: number): void {
+  if (!Number.isSafeInteger(count) || count < 1) {
+    throw new DomainError(
+      "INVALID_INPUT",
+      "Die Anzahl muss eine positive ganze Zahl sein.",
+      { count }
+    );
+  }
 }
 
 export function updateHighlightValue(

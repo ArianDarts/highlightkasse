@@ -17,6 +17,15 @@ export interface RecentProfileEntry {
 export interface RecentProfileStore {
   load(): RecentProfileEntry[];
   record(entry: RecentProfileEntry): RecentProfileEntry[];
+  /**
+   * Aktualisiert Name und Saisonbezeichnung eines bereits bekannten Eintrags,
+   * ohne Reihenfolge oder Öffnungszeitpunkt zu verändern.
+   */
+  updateName(
+    path: string,
+    profileName: string,
+    seasonLabel: string | null
+  ): RecentProfileEntry[];
   remove(path: string): RecentProfileEntry[];
 }
 
@@ -99,6 +108,19 @@ export function createRecentProfileStore(
         (candidate) => candidate.path !== entry.path
       );
       return write([entry, ...remaining].slice(0, MAX_ENTRIES));
+    },
+    updateName(
+      path: string,
+      profileName: string,
+      seasonLabel: string | null
+    ): RecentProfileEntry[] {
+      return write(
+        read().map((entry) =>
+          entry.path === path
+            ? { ...entry, profileName, seasonLabel }
+            : entry
+        )
+      );
     },
     remove(path: string): RecentProfileEntry[] {
       return write(read().filter((candidate) => candidate.path !== path));

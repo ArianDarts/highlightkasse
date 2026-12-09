@@ -24,7 +24,7 @@ Der Workflow `Windows Build` wird ausgelöst durch:
 - **`workflow_dispatch`:** manueller Start über die GitHub-Oberfläche
   (Actions → Windows Build → Run workflow).
 - **Push auf `main`:** automatischer Build nach jedem Merge/Push.
-- **Tag `v*`:** Release-Build, z. B. `v1.1.0`.
+- **Tag `v*`:** Release-Build, z. B. `v1.2.0`.
 
 ## 3. Was der Workflow tut
 
@@ -62,18 +62,18 @@ Nach einem erfolgreichen Lauf:
    Release-Seite bereit.
 
 Die Versionsnummer im Dateinamen entspricht der technischen Projektversion aus
-`package.json`/`src-tauri/tauri.conf.json`/`src-tauri/Cargo.toml`. Bis zur
-Freigabe von 1.1.0 ist das bewusst `1.0.0`.
+`package.json`/`src-tauri/tauri.conf.json`/`src-tauri/Cargo.toml`. Für Version
+1.2.0 ist das `1.2.0`.
 
 ## 5. Version und Tag
 
 - Die Version steht in `package.json`, `src-tauri/tauri.conf.json` und
   `src-tauri/Cargo.toml`; sie muss übereinstimmen.
-- Ein Release-Tag muss exakt `v<Version>` lauten, z. B. `v1.1.0` bei
-  `"version": "1.1.0"`.
+- Ein Release-Tag muss exakt `v<Version>` lauten, z. B. `v1.2.0` bei
+  `"version": "1.2.0"`.
 - Der Tag-Workflow prüft diese Übereinstimmung und bricht bei Abweichung ab.
-- Für den aktuellen Entwicklungsstand 1.1.0 bleibt die Version noch auf
-  `1.0.0`; es wurde kein Tag und kein Release erstellt.
+- Für Version 1.2.0 ist die Version auf `1.2.0` gesetzt. Tag und Release
+  erfolgen erst nach ausdrücklicher Freigabe.
 
 ## 6. Lokale Entwicklung und Prüfungen unter Fedora
 
@@ -135,6 +135,10 @@ einem echten Windows-System. Nach dem Download:
     Speichern und PDF-Export müssen weiterhin funktionieren.
 12. Die `.hkc`-Datei auf einen zweiten Windows-Rechner kopieren und dort
     öffnen.
+
+Die vollständige Prüfliste für 1.2.0 einschließlich Teamumbenennung,
+Mehrfachanlage, Beitragspflicht je Spieltag und Preisbeibehaltung steht in
+`docs/PLAN_1.2.0.md` Abschnitt 10.
 
 ## 9. Code-Signierung
 

@@ -324,6 +324,76 @@ describe("App – Profilverwaltung mit nativer Dateiauswahl", () => {
     ).toBeInTheDocument();
   });
 
+  it("behält den umbenannten Profilnamen nach Schließen und erneutem Öffnen", async () => {
+    const user = userEvent.setup();
+    const gateway = new MemoryGateway();
+    const recentProfileStore = createRecentProfileStore(null);
+    const path = "/tmp/umbenannt.hkc";
+    const adapter = dialogs({
+      saveProfileFile: vi.fn(async () => path)
+    });
+
+    const first = render(
+      <App
+        gateway={gateway}
+        dialogs={adapter}
+        recentProfileStore={recentProfileStore}
+      />
+    );
+    await createProfile(user, "DC Alt", "2026/27");
+
+    await user.click(
+      screen.getByRole("button", { name: "Mannschaft umbenennen" })
+    );
+    const renameDialog = screen.getByRole("dialog", {
+      name: "Mannschaft umbenennen"
+    });
+    const input = within(renameDialog).getByLabelText("Mannschaftsname");
+    await user.clear(input);
+    await user.type(input, "DC Neu");
+    await user.click(
+      within(renameDialog).getByRole("button", { name: "Umbenennen" })
+    );
+
+    expect(await screen.findByText("DC Neu")).toBeInTheDocument();
+    expect(screen.getByText("2026/27")).toBeInTheDocument();
+    expect(gateway.seasons.get(path)?.profile.profileName).toBe("DC Neu");
+    expect(gateway.seasons.get(path)?.profile.seasonLabel).toBe("2026/27");
+
+    await user.click(screen.getByRole("button", { name: "Profil wechseln" }));
+    await screen.findByRole("heading", { name: "Mannschaft verwalten" });
+
+    // Die Verlaufsliste übernimmt den neuen Namen, der Pfad bleibt gleich.
+    expect(
+      await screen.findByRole("button", { name: /DC Neu/ })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /DC Alt/ })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(path)).toBeInTheDocument();
+
+    first.unmount();
+
+    const openAdapter = dialogs({
+      openProfileFile: vi.fn(async () => path)
+    });
+    render(
+      <App
+        gateway={gateway}
+        dialogs={openAdapter}
+        recentProfileStore={recentProfileStore}
+      />
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Bestehende Mannschaft öffnen/ })
+    );
+    await screen.findByRole("navigation", { name: "Hauptnavigation" });
+
+    expect(await screen.findByText("DC Neu")).toBeInTheDocument();
+    expect(screen.getByText("2026/27")).toBeInTheDocument();
+    expect(screen.queryByText("DC Alt")).not.toBeInTheDocument();
+  });
+
   it("wechselt zwischen den vier Hauptseiten", async () => {
     const user = userEvent.setup();
     const gateway = new MemoryGateway();

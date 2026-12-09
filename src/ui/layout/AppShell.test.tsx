@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import {
@@ -99,6 +99,12 @@ class MemoryGateway implements ProfileGateway {
       affectedHighlightIds: result.affectedHighlightIds,
       deletedHighlightIds: result.deletedHighlightIds
     };
+  }
+}
+
+class FailingSaveGateway extends MemoryGateway {
+  async saveSeason(): Promise<void> {
+    throw new Error("Datenträger nicht verfügbar");
   }
 }
 
@@ -252,6 +258,147 @@ describe("AppShell – Persistenzanbindung", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Gespeichert");
   });
 
+  it("speichert mehrere Highlights aus der Anzahl-Eingabe über die ProfileSession", async () => {
+    let season = emptySeason();
+    season = addMember(season, { id: 1, displayName: "Alice" });
+    season = addMember(season, { id: 2, displayName: "Bob" });
+    season = addGameDay(season, { id: 1, name: "Spieltag 1" });
+    season = addPriceRule(season, {
+      id: 1,
+      category: "shortleg",
+      rangeMin: 15,
+      rangeMax: 17,
+      pricePerPayerCents: 50
+    });
+
+    const gateway = new MemoryGateway(season);
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const user = userEvent.setup();
+
+    render(<AppShell session={session} onCloseProfile={() => undefined} />);
+
+    await user.click(screen.getByRole("button", { name: "Spieltage" }));
+    const gameDayRow = screen.getByText("Spieltag 1").closest("tr");
+    expect(gameDayRow).not.toBeNull();
+    await user.click(
+      within(gameDayRow as HTMLElement).getByRole("button", {
+        name: "Öffnen"
+      })
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "17");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer/),
+      "Alice"
+    );
+    const count = within(dialog).getByLabelText("Anzahl");
+    await user.clear(count);
+    await user.type(count, "2");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    expect(
+      await screen.findAllByRole("button", {
+        name: /Highlight \d+ bearbeiten/
+      })
+    ).toHaveLength(2);
+    expect(gateway.saved).toHaveLength(1);
+    expect(gateway.season.highlights).toHaveLength(2);
+    expect(
+      new Set(gateway.season.highlights.map((highlight) => highlight.id)).size
+    ).toBe(2);
+    expect(
+      gateway.season.highlights.every(
+        (highlight) =>
+          highlight.category === "shortleg" &&
+          highlight.eventType === "single" &&
+          highlight.numericValue === 17 &&
+          highlight.ruleId === 1
+      )
+    ).toBe(true);
+  });
+
+  it("speichert die Beitragspflicht je Spieltag über die ProfileSession und behält sie beim erneuten Öffnen", async () => {
+    let season = emptySeason();
+    season = addMember(season, { id: 1, displayName: "Alice" });
+    season = addMember(season, { id: 2, displayName: "Bob" });
+    season = addMember(season, { id: 3, displayName: "Carla" });
+    season = addGameDay(season, { id: 1, name: "Spieltag 1" });
+
+    const gateway = new MemoryGateway(season);
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const user = userEvent.setup();
+
+    render(<AppShell session={session} onCloseProfile={() => undefined} />);
+
+    await user.click(screen.getByRole("button", { name: "Spieltage" }));
+    const gameDayRow = screen.getByText("Spieltag 1").closest("tr");
+    expect(gameDayRow).not.toBeNull();
+    await user.click(
+      within(gameDayRow as HTMLElement).getByRole("button", {
+        name: "Öffnen"
+      })
+    );
+
+    const liabilityPanel = () => {
+      const heading = screen.getByRole("heading", {
+        name: "Beitragspflicht an diesem Spieltag"
+      });
+      return heading.closest("section") as HTMLElement;
+    };
+
+    const bob = within(liabilityPanel()).getByRole("checkbox", {
+      name: /Bob/
+    });
+    expect(bob).toBeChecked();
+    await user.click(bob);
+
+    await waitFor(() => expect(gateway.saved).toHaveLength(1));
+    expect(
+      gateway.season.gameDayMembers.find(
+        (snapshot) =>
+          snapshot.gameDayId === 1 && snapshot.memberId === 2
+      )?.isLiable
+    ).toBe(false);
+
+    await user.click(
+      screen.getByRole("button", { name: "← Zur Spieltagsübersicht" })
+    );
+    const reopenedRow = screen.getByText("Spieltag 1").closest("tr");
+    expect(reopenedRow).not.toBeNull();
+    await user.click(
+      within(reopenedRow as HTMLElement).getByRole("button", {
+        name: "Öffnen"
+      })
+    );
+    expect(
+      within(liabilityPanel()).getByRole("checkbox", { name: /Bob/ })
+    ).not.toBeChecked();
+
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    expect(
+      within(within(dialog).getByLabelText(/^Werfer/)).getByRole("option", {
+        name: "Bob"
+      })
+    ).toBeInTheDocument();
+  });
+
   it("löscht eine Preisregel transaktional über die ProfileSession", async () => {
     let season = emptySeason();
     season = addMember(season, { id: 1, displayName: "Alice" });
@@ -345,5 +492,112 @@ describe("AppShell – Persistenzanbindung", () => {
     );
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+  });
+
+  it("benennt die Mannschaft über die Kopfzeile um und speichert sofort", async () => {
+    const gateway = new MemoryGateway(emptySeason());
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const user = userEvent.setup();
+    const renamed: Array<[string, string | null]> = [];
+
+    render(
+      <AppShell
+        session={session}
+        onCloseProfile={() => undefined}
+        onProfileRenamed={(name, label) => renamed.push([name, label])}
+      />
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Mannschaft umbenennen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Mannschaft umbenennen"
+    });
+    const input = within(dialog).getByLabelText("Mannschaftsname");
+    expect(input).toHaveValue("Testmannschaft");
+
+    await user.clear(input);
+    await user.type(input, "Neue Mannschaft");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Umbenennen" })
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Mannschaft umbenennen" })
+      ).not.toBeInTheDocument()
+    );
+
+    expect(screen.getByText("Neue Mannschaft")).toBeInTheDocument();
+    expect(screen.getByText("2026/27")).toBeInTheDocument();
+    expect(gateway.saved).toHaveLength(1);
+    expect(gateway.saved[0].profile.profileName).toBe("Neue Mannschaft");
+    expect(gateway.season.profile.profileName).toBe("Neue Mannschaft");
+    expect(gateway.season.profile.seasonLabel).toBe("2026/27");
+    expect(renamed).toEqual([["Neue Mannschaft", "2026/27"]]);
+    expect(screen.getByRole("status")).toHaveTextContent("Gespeichert");
+  });
+
+  it("verhindert das Speichern eines leeren Mannschaftsnamens", async () => {
+    const gateway = new MemoryGateway(emptySeason());
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const user = userEvent.setup();
+
+    render(<AppShell session={session} onCloseProfile={() => undefined} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Mannschaft umbenennen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Mannschaft umbenennen"
+    });
+    const input = within(dialog).getByLabelText("Mannschaftsname");
+
+    await user.clear(input);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Umbenennen" })
+    );
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Der Profilname ist Pflicht."
+    );
+    expect(gateway.saved).toHaveLength(0);
+    expect(screen.getByText("Testmannschaft")).toBeInTheDocument();
+    expect(
+      screen.getByRole("dialog", { name: "Mannschaft umbenennen" })
+    ).toBeInTheDocument();
+  });
+
+  it("zeigt bei einem Speicherfehler weiterhin den bisherigen Namen", async () => {
+    const gateway = new FailingSaveGateway(emptySeason());
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const user = userEvent.setup();
+
+    render(<AppShell session={session} onCloseProfile={() => undefined} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Mannschaft umbenennen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Mannschaft umbenennen"
+    });
+    const input = within(dialog).getByLabelText("Mannschaftsname");
+
+    await user.clear(input);
+    await user.type(input, "Nicht gespeichert");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Umbenennen" })
+    );
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Datenträger nicht verfügbar"
+    );
+    expect(gateway.season.profile.profileName).toBe("Testmannschaft");
+    expect(screen.getByText("Testmannschaft")).toBeInTheDocument();
+    expect(screen.queryByText("Nicht gespeichert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Speichern fehlgeschlagen"
+    );
   });
 });

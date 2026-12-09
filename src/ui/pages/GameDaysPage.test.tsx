@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,6 +14,8 @@ import {
   deleteGameDay as deleteGameDayDomain,
   deleteMember,
   deletePriceRule,
+  renameMember,
+  setGameDayMemberLiability,
   type Season
 } from "../../domain";
 import { GameDaysPage } from "./GameDaysPage";
@@ -89,6 +91,17 @@ function eventsPanel(): HTMLElement {
   const section = heading.closest("section");
   if (!section) {
     throw new Error("Ereignisbereich nicht gefunden.");
+  }
+  return section as HTMLElement;
+}
+
+function liabilityPanel(): HTMLElement {
+  const heading = screen.getByRole("heading", {
+    name: "Beitragspflicht an diesem Spieltag"
+  });
+  const section = heading.closest("section");
+  if (!section) {
+    throw new Error("Beitragspflicht-Bereich nicht gefunden.");
   }
   return section as HTMLElement;
 }
@@ -404,7 +417,8 @@ describe("Spieltage-Seite", () => {
       "Mitglieder-Highlight-Raster",
       "Doppel-Shortlegs",
       "Beitragspflicht je Mitglied",
-      "Doppel-Shortleg-Abrechnung"
+      "Doppel-Shortleg-Abrechnung",
+      "Beitragspflicht an diesem Spieltag"
     ]);
 
     const summaryCard = screen.getByText("Gesamtbetrag").closest(
@@ -764,5 +778,424 @@ describe("Spieltage-Seite", () => {
         "Der Highlight-Wert muss eine nicht negative ganze Zahl sein."
       )
     ).toBeInTheDocument();
+  });
+
+  it("zeigt die Anzahl standardmäßig als 1 und nur beim Hinzufügen", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addSingleHighlight(season, {
+      gameDayId: 1,
+      category: "shortleg",
+      numericValue: 17,
+      throwerMemberId: 1
+    });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const addDialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    const count = within(addDialog).getByLabelText("Anzahl");
+    expect(count).toHaveValue(1);
+    expect(count).toHaveAttribute("type", "number");
+    expect(count).toHaveAttribute("min", "1");
+    expect(count).toHaveAttribute("step", "1");
+    await user.click(
+      within(addDialog).getByRole("button", { name: "Abbrechen" })
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Highlight 1 bearbeiten" })
+    );
+    const editDialog = screen.getByRole("dialog", {
+      name: "Highlight bearbeiten"
+    });
+    expect(within(editDialog).queryByLabelText("Anzahl")).not.toBeInTheDocument();
+  });
+
+  it("legt bei Anzahl 1 genau ein Highlight wie bisher an", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "17");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer/),
+      "Alice"
+    );
+    expect(within(dialog).getByLabelText("Anzahl")).toHaveValue(1);
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    const events = eventsPanel();
+    expect(
+      await within(events).findAllByRole("button", {
+        name: /Highlight \d+ bearbeiten/
+      })
+    ).toHaveLength(1);
+    const summary = screen.getByText("Gesamtbetrag").closest("div");
+    expect(summary).not.toBeNull();
+    expect(within(summary as HTMLElement).getByText("1,00 €")).toBeInTheDocument();
+  });
+
+  it("legt mit Anzahl 2 zwei eigenständige Highscores an und aktualisiert die Ansicht", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = addPriceRule(season, {
+      id: 3,
+      category: "highscore",
+      rangeMin: 171,
+      rangeMax: 180,
+      pricePerPayerCents: 50
+    });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    await user.type(within(dialog).getByLabelText(/Wert/), "180");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer/),
+      "Alice"
+    );
+    const count = within(dialog).getByLabelText("Anzahl");
+    await user.clear(count);
+    await user.type(count, "2");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    const events = eventsPanel();
+    expect(
+      await within(events).findAllByRole("button", {
+        name: /Highlight \d+ bearbeiten/
+      })
+    ).toHaveLength(2);
+    expect(within(events).getAllByText("Alice")).toHaveLength(2);
+    expect(within(events).getAllByText("Highscore")).toHaveLength(2);
+    expect(within(events).getAllByText("180")).toHaveLength(2);
+
+    const summary = screen.getByText("Gesamtbetrag").closest("div");
+    expect(summary).not.toBeNull();
+    expect(within(summary as HTMLElement).getByText("2,00 €")).toBeInTheDocument();
+  });
+
+  it("legt mit Anzahl 2 zwei Doppel-Shortlegs mit denselben Werfern an", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.selectOptions(within(dialog).getByLabelText("Art"), "double");
+    await user.type(within(dialog).getByLabelText(/Wert/), "20");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer 1/),
+      "Alice"
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer 2/),
+      "Bob"
+    );
+    const count = within(dialog).getByLabelText("Anzahl");
+    await user.clear(count);
+    await user.type(count, "2");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    const events = eventsPanel();
+    expect(
+      await within(events).findAllByRole("button", {
+        name: /Highlight \d+ bearbeiten/
+      })
+    ).toHaveLength(2);
+    expect(within(events).getAllByText("Alice & Bob")).toHaveLength(2);
+    expect(within(events).getAllByText("Doppel-Shortleg")).toHaveLength(2);
+    expect(within(events).getAllByText("20")).toHaveLength(2);
+  });
+
+  it("lehnt ungültige Anzahlen ab und behält den Dialog mit den Eingaben", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "17");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer/),
+      "Alice"
+    );
+    const count = within(dialog).getByLabelText("Anzahl");
+
+    for (const invalidCount of ["0", "1.5"]) {
+      await user.clear(count);
+      await user.type(count, invalidCount);
+      await user.click(
+        within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+      );
+
+      expect(
+        within(dialog).getByText(
+          "Die Anzahl muss eine positive ganze Zahl sein."
+        )
+      ).toBeInTheDocument();
+      expect(dialog).toBeInTheDocument();
+      expect(within(dialog).getByLabelText(/Wert/)).toHaveValue("17");
+      expect(within(dialog).getByLabelText(/^Werfer/)).toHaveValue("1");
+    }
+  });
+
+  it("zeigt einen Speicherfehler an und behält die Eingaben", async () => {
+    const user = userEvent.setup();
+    const initial = baseSeason();
+    render(
+      <GameDaysPage
+        season={initial}
+        applyUpdate={async () => {
+          throw new Error("Speichern fehlgeschlagen");
+        }}
+        deleteGameDay={async () => initial}
+      />
+    );
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "17");
+    await user.selectOptions(
+      within(dialog).getByLabelText(/^Werfer/),
+      "Alice"
+    );
+    const count = within(dialog).getByLabelText("Anzahl");
+    await user.clear(count);
+    await user.type(count, "2");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    expect(
+      await within(dialog).findByText("Speichern fehlgeschlagen")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("dialog", { name: "Highlight hinzufügen" })
+    ).toBe(dialog);
+    expect(within(dialog).getByLabelText(/Wert/)).toHaveValue("17");
+    expect(within(dialog).getByLabelText(/^Werfer/)).toHaveValue("1");
+    expect(within(dialog).getByLabelText("Anzahl")).toHaveValue(2);
+  });
+
+  it("zeigt alle Spieltag-Snapshots mit Snapshot-Namen und ohne spätere Mitglieder", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = archiveMember(season, 2, "A");
+    season = renameMember(season, 2, "Robert");
+    season = addMember(season, { id: 4, displayName: "Dana" });
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    const panel = liabilityPanel();
+    const checkboxes = within(panel).getAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(3);
+    expect(within(panel).getByRole("checkbox", { name: "Alice" })).toBeChecked();
+    expect(
+      within(panel).getByRole("checkbox", { name: /Bob/ })
+    ).toBeChecked();
+    expect(
+      within(panel).getByText("ehemaliges Mitglied")
+    ).toBeInTheDocument();
+    expect(within(panel).queryByText("Robert")).not.toBeInTheDocument();
+    expect(
+      within(panel).queryByRole("checkbox", { name: /Dana/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it("spiegelt die gespeicherte Beitragspflicht und schaltet sie um", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = setGameDayMemberLiability(season, 1, 1, false);
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    let panel = liabilityPanel();
+    expect(
+      within(panel).getByRole("checkbox", { name: "Alice" })
+    ).not.toBeChecked();
+    expect(within(panel).getByRole("checkbox", { name: /Bob/ })).toBeChecked();
+    expect(
+      within(panel).getByRole("checkbox", { name: "Carla" })
+    ).toBeChecked();
+
+    await user.click(
+      within(panel).getByRole("checkbox", { name: "Alice" })
+    );
+    panel = liabilityPanel();
+    expect(
+      within(panel).getByRole("checkbox", { name: "Alice" })
+    ).toBeChecked();
+    await waitFor(() => {
+      const card = screen
+        .getByText("Beitragspflichtige")
+        .closest(".summary-card") as HTMLElement;
+      expect(within(card).getByText("3")).toBeInTheDocument();
+    });
+
+    await user.click(
+      within(panel).getByRole("checkbox", { name: "Alice" })
+    );
+    panel = liabilityPanel();
+    expect(
+      within(panel).getByRole("checkbox", { name: "Alice" })
+    ).not.toBeChecked();
+    await waitFor(() => {
+      const card = screen
+        .getByText("Beitragspflichtige")
+        .closest(".summary-card") as HTMLElement;
+      expect(within(card).getByText("2")).toBeInTheDocument();
+    });
+  });
+
+  it("bietet nicht beitragspflichtige Mitglieder weiterhin als Werfer an", async () => {
+    const user = userEvent.setup();
+    let season = baseSeason();
+    season = setGameDayMemberLiability(season, 1, 1, false);
+    render(<Harness initial={season} />);
+
+    await openGameDay(user);
+    await user.click(
+      screen.getByRole("button", { name: "Highlight hinzufügen" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Highlight hinzufügen"
+    });
+    const thrower = within(dialog).getByLabelText(/^Werfer/);
+    expect(
+      within(thrower).getByRole("option", { name: "Alice" })
+    ).toBeInTheDocument();
+
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Kategorie/),
+      "shortleg"
+    );
+    await user.type(within(dialog).getByLabelText(/Wert/), "17");
+    await user.selectOptions(thrower, "Alice");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Highlight hinzufügen" })
+    );
+
+    const events = eventsPanel();
+    expect(await within(events).findByText("Alice")).toBeInTheDocument();
+    expect(
+      within(events).getByText(/15–17 · 0,50 €/)
+    ).toBeInTheDocument();
+  });
+
+  it("zeigt einen Speicherfehler und behält den tatsächlich gespeicherten Checkbox-Zustand", async () => {
+    const user = userEvent.setup();
+    const initial = baseSeason();
+    render(
+      <GameDaysPage
+        season={initial}
+        applyUpdate={async () => {
+          throw new Error("Speichern fehlgeschlagen");
+        }}
+        deleteGameDay={async () => initial}
+      />
+    );
+
+    await openGameDay(user);
+    const alice = within(liabilityPanel()).getByRole("checkbox", {
+      name: "Alice"
+    });
+    expect(alice).toBeChecked();
+    await user.click(alice);
+
+    expect(
+      await screen.findByText("Speichern fehlgeschlagen")
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        within(liabilityPanel()).getByRole("checkbox", { name: "Alice" })
+      ).toBeChecked();
+    });
+    const card = screen
+      .getByText("Beitragspflichtige")
+      .closest(".summary-card") as HTMLElement;
+    expect(within(card).getByText("3")).toBeInTheDocument();
+  });
+
+  it("behält bei schnellen aufeinanderfolgenden Änderungen beide Zustände", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={baseSeason()} />);
+
+    await openGameDay(user);
+    let panel = liabilityPanel();
+    await user.click(
+      within(panel).getByRole("checkbox", { name: "Alice" })
+    );
+    panel = liabilityPanel();
+    await user.click(
+      within(panel).getByRole("checkbox", { name: /Bob/ })
+    );
+
+    await waitFor(() => {
+      panel = liabilityPanel();
+      expect(
+        within(panel).getByRole("checkbox", { name: "Alice" })
+      ).not.toBeChecked();
+      expect(
+        within(panel).getByRole("checkbox", { name: /Bob/ })
+      ).not.toBeChecked();
+      expect(
+        within(panel).getByRole("checkbox", { name: "Carla" })
+      ).toBeChecked();
+    });
   });
 });

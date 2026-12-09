@@ -7,7 +7,8 @@ import {
   addSingleHighlight,
   calculateHighlightStatistics,
   calculateSeasonBilling,
-  setGameDayDoubleBillingMode
+  setGameDayDoubleBillingMode,
+  setGameDayMemberLiability
 } from "../index";
 import {
   addStandardBillingHighlights,
@@ -296,6 +297,93 @@ describe("Doppel-Shortleg (§3)", () => {
     expect(statistics.totalHighlights).toBe(1);
     expect(statistics.doubleShortlegs).toBe(1);
     expect(statistics.singleHighlights).toBe(0);
+  });
+});
+
+describe("Doppel-Shortleg mit individueller Beitragspflicht", () => {
+  const constellations = [
+    {
+      label: "beide Werfer beitragspflichtig sind",
+      liable: [true, true],
+      firstCents: 50,
+      secondCents: 50,
+      totalCents: 600
+    },
+    {
+      label: "nur der erste Werfer beitragspflichtig ist",
+      liable: [true, false],
+      firstCents: 50,
+      secondCents: 0,
+      totalCents: 550
+    },
+    {
+      label: "nur der zweite Werfer beitragspflichtig ist",
+      liable: [false, true],
+      firstCents: 0,
+      secondCents: 50,
+      totalCents: 550
+    },
+    {
+      label: "kein Werfer beitragspflichtig ist",
+      liable: [false, false],
+      firstCents: 0,
+      secondCents: 0,
+      totalCents: 500
+    }
+  ];
+
+  for (const constellation of constellations) {
+    it(`berechnet Option B, wenn ${constellation.label}`, () => {
+      let season = makeDoubleSeason("half_each", 100);
+      const gameDayId = season.gameDays[0].id;
+      const hannes = memberIdByName(season, "Hannes");
+      const maurice = memberIdByName(season, "Maurice");
+      season = setGameDayMemberLiability(
+        season,
+        gameDayId,
+        hannes,
+        constellation.liable[0]
+      );
+      season = setGameDayMemberLiability(
+        season,
+        gameDayId,
+        maurice,
+        constellation.liable[1]
+      );
+
+      const billing = calculateSeasonBilling(season);
+      expect(amountFor(billing.memberTotals, hannes)).toBe(
+        constellation.firstCents
+      );
+      expect(amountFor(billing.memberTotals, maurice)).toBe(
+        constellation.secondCents
+      );
+
+      // Unbeteiligte beitragspflichtige Mitglieder zahlen weiterhin voll.
+      const otherMembers = season.members.filter(
+        (member) => member.id !== hannes && member.id !== maurice
+      );
+      expect(otherMembers).toHaveLength(5);
+      for (const member of otherMembers) {
+        expect(amountFor(billing.memberTotals, member.id)).toBe(100);
+      }
+      expect(billing.totalCents).toBe(constellation.totalCents);
+    });
+  }
+
+  it("behält die Rundung pro Person bei ausgeschalteter Beitragspflicht bei", () => {
+    let season = makeDoubleSeason("half_each", 75);
+    const gameDayId = season.gameDays[0].id;
+    const hannes = memberIdByName(season, "Hannes");
+    const maurice = memberIdByName(season, "Maurice");
+    const nico = memberIdByName(season, "Nico");
+    season = setGameDayMemberLiability(season, gameDayId, maurice, false);
+
+    const billing = calculateSeasonBilling(season);
+    expect(amountFor(billing.memberTotals, hannes)).toBe(38);
+    expect(amountFor(billing.memberTotals, maurice)).toBe(0);
+    expect(amountFor(billing.memberTotals, nico)).toBe(75);
+    expect(billing.totalCents).toBe(5 * 75 + 38);
   });
 });
 

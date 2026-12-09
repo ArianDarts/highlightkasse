@@ -111,7 +111,13 @@ Regeln:
 - Neu angelegte Mitglieder werden nicht automatisch in bereits angelegte Spieltage aufgenommen.
 - Eine spätere Namensänderung aktualisiert `display_name_snapshot` nicht.
 - Wird ein Spieltag gelöscht, werden die zugehörigen Snapshot-Zeilen gelöscht.
-- Die Archivierung eines Mitglieds ist eine ausdrücklich definierte Ausnahme von der Unveränderlichkeit bestehender Spieltage:
+- Die Beitragspflicht (`is_liable`) eines vorhandenen Snapshot-Eintrags kann in
+  der Spieltagsansicht für genau diesen Spieltag geändert werden. Dabei bleiben
+  `display_name_snapshot`, `created_at` und alle übrigen Spieltage unverändert;
+  es werden keine Snapshot-Zeilen angelegt oder gelöscht.
+- Die Archivierung eines Mitglieds und die manuelle Anpassung der
+  Beitragspflicht sind ausdrücklich definierte Ausnahmen von der
+  Unveränderlichkeit bestehender Spieltage:
   - Option A: `is_liable = 1` für alle bestehenden Spieltage.
   - Option B: keine Änderung der bestehenden Spieltage; das Mitglied wird nur in künftig angelegten Spieltagen nicht mehr übernommen.
 - Wird ein Mitglied endgültig gelöscht, werden seine Snapshot-Zeilen entfernt.
@@ -242,6 +248,7 @@ Member 1 ── n HighlightEventThrower            (member_id nullable)
 | Preisregel löschen – Highlights neu bewerten | `HighlightRule` wird gelöscht. Betroffene Highlights werden gegen die verbleibenden Regeln neu ausgewertet; `rule_id` wird neu gesetzt oder `NULL`. Eine frühere Beibehaltung wird beendet. |
 | Preisregel löschen – bisherige Preise beibehalten | `HighlightRule` wird gelöscht. Betroffene Highlights behalten ihre `retained_*`-Momentaufnahme; ein Verweis auf die gelöschte Regel wird auf `NULL` gesetzt. |
 | Mitglied archivieren | Kein physisches Löschen. `status = archived`, `archive_option`, `archived_at` werden gesetzt. Bei Option A wird `GameDayMember.is_liable` für bestehende Spieltage auf `1` gesetzt; bei Option B bleiben bestehende Spieltage unverändert und das Mitglied wird in künftigen Spieltagen nicht mehr übernommen. Historische Referenzen bleiben. |
+| Beitragspflicht je Spieltag ändern | Ausschließlich `GameDayMember.is_liable` des Ziel-Snapshots wird gesetzt. `display_name_snapshot`, `created_at`, andere Snapshots und andere Spieltage bleiben unverändert. Es werden keine Snapshot-Zeilen angelegt oder gelöscht. |
 | Mitglied reaktivieren | `status = active`, `reactivated_at` wird gesetzt. Bestehende Spieltage bleiben unverändert; neue Spieltage nehmen das Mitglied wieder auf. |
 | Mitglied löschen – Highlights ebenfalls löschen (`delete-highlights`) | `Member` und `GameDayMember`-Zeilen werden gelöscht. Alle Highlights, an denen das Mitglied als Werfer beteiligt ist, werden samt Werferzeilen gelöscht. Doppel-Shortlegs werden als ganzes Ereignis entfernt. |
 | Mitglied löschen – Highlights behalten (`keep-highlights`) | `Member` und `GameDayMember`-Zeilen werden gelöscht. `HighlightEventThrower.member_id` betroffener Werfer wird `NULL`; `display_name_snapshot` bleibt erhalten. Highlights und Doppel-Shortlegs bleiben vollständig bestehen. |
@@ -292,7 +299,7 @@ Historische Werfer ohne Mitgliedsbezug werden bei der persönlichen Zuordnung ü
 3. Änderungen an der Preisliste verändern die Preise bestehender Highlights automatisch, sofern keine Beibehaltung gewählt wurde.
 4. Es gibt keine Option „nur zukünftige Highlights ändern“.
 5. Spieltag-Mitglieder-Snapshots halten fest, wer für diesen Spieltag beitragspflichtig war und welcher Name damals galt.
-6. Eine spätere Archivierung mit Austrittsoption A passt die Beitragspflicht in bestehenden Spieltagen gemäß den Regeln in `BUSINESS_RULES.md` an. Bei Austrittsoption B bleiben bestehende Spieltage unverändert.
+6. Eine spätere Archivierung mit Austrittsoption A passt die Beitragspflicht in bestehenden Spieltagen gemäß den Regeln in `BUSINESS_RULES.md` an. Bei Austrittsoption B bleiben bestehende Spieltage unverändert. Unabhängig davon kann die Beitragspflicht eines vorhandenen Snapshot-Eintrags in der Spieltagsansicht für genau diesen Spieltag geändert werden; Name und Zeitpunkt des Snapshots bleiben dabei unverändert.
 7. Eine spätere Namensänderung verändert vergangene Spieltage nicht.
 8. Ein endgültig gelöschter Spieltag entfernt seine Snapshots und Highlights. Das ist die ausdrücklich gewünschte Ausnahme von der Historienbewahrung.
 9. Eine endgültige Mitgliedslöschung entfernt die Person; bei `keep-highlights` bleiben Highlight- und Werfer-Snapshots mit historischem Namen erhalten.

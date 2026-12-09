@@ -41,8 +41,19 @@ Dieses Dokument definiert die fachliche Wahrheit der Anwendung. Die Berechnungsl
 7. Eine spätere Namensänderung eines Mitglieds darf historische Anzeigen bereits angelegter Spieltage nicht rückwirkend verändern. Neue Spieltage verwenden den aktuellen Namen.
 8. Für Werfer, die im Beitragspflichten-Snapshot eines Spieltags enthalten sind, gilt der damalige Snapshot-Name auch in Highlight-Anzeigen.
 9. Für Werfer, die erst nach dem Anlegen des Spieltags angelegt und ausgewählt werden, wird der Name zum Zeitpunkt der Werferauswahl am Highlight gespeichert.
-10. **Ausnahme von der Unveränderlichkeit:** Die Archivierung eines Mitglieds mit Austrittsoption A verändert die Beitragspflicht in bereits angelegten Spieltagen nach den Regeln in 2.3. Bei Austrittsoption B bleiben bereits angelegte Spieltage unverändert; das Mitglied wird nur in künftig angelegten Spieltagen nicht mehr berücksichtigt.
+10. **Ausnahmen von der Unveränderlichkeit:** Die Beitragspflicht eines
+    vorhandenen Snapshot-Eintrags kann in der Spieltagsansicht für genau diesen
+    Spieltag manuell geändert werden. Dabei bleiben `display_name_snapshot`,
+    `created_at` und alle übrigen Spieltage unverändert; es werden keine
+    Snapshot-Einträge angelegt oder gelöscht. Zusätzlich verändert die
+    Archivierung eines Mitglieds mit Austrittsoption A die Beitragspflicht in
+    bereits angelegten Spieltagen nach den Regeln in 2.3. Bei Austrittsoption B
+    bleiben bereits angelegte Spieltage unverändert; das Mitglied wird nur in
+    künftig angelegten Spieltagen nicht mehr berücksichtigt.
 11. Wird ein Mitglied endgültig gelöscht, werden seine Snapshot-Einträge entfernt; seine Highlights können mit historischem Werfernamen erhalten bleiben (siehe 2.6).
+12. Die Spieltagsansicht zeigt alle vorhandenen Snapshot-Einträge des
+    Spieltags, einschließlich archivierter Mitglieder mit Austrittsoption A.
+    Ein nicht beitragspflichtiges Mitglied bleibt als Werfer wählbar.
 
 ### 2.3 Mitglied archivieren / Austritt
 

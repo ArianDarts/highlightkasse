@@ -4,9 +4,9 @@ Diese Unterlagen beschreiben die verbindliche Spezifikation einer offlinefähige
 
 ## Status
 
-- Die Spezifikation wurde nach den fachlichen Entscheidungen W-01 bis W-33 sowie Q-01 bis Q-08 finalisiert und für Version 1.1.0 um die Arbeitspakete WP1–WP11 ergänzt.
-- Die Anwendung ist als Entwicklungsstand 1.1.0 implementiert: Profilverwaltung, Domain-/Beitragslogik, SQLite-Persistenz mit Schema V2, Oberfläche, Light-/Dark-Theme, PDF-Exporte und automatische Tests.
-- Die technische Versionsnummer in `package.json`, `src-tauri/tauri.conf.json` und `src-tauri/Cargo.toml` bleibt bis zur Freigabe bewusst auf `1.0.0`.
+- Die Spezifikation wurde nach den fachlichen Entscheidungen W-01 bis W-33 sowie Q-01 bis Q-08 finalisiert. Für Version 1.1.0 wurden die Arbeitspakete WP1–WP11 umgesetzt, für Version 1.2.0 die Arbeitspakete WP1–WP7 (siehe `docs/PLAN_1.2.0.md`).
+- Die Anwendung ist als Entwicklungsstand 1.2.0 implementiert: Profilverwaltung, Domain-/Beitragslogik, SQLite-Persistenz mit Schema V2, Oberfläche, Light-/Dark-Theme, PDF-Exporte, nachträgliche Teamumbenennung, Mehrfachanlage von Highlights, Beitragspflicht je Spieltag und automatische Tests.
+- Die technische Versionsnummer ist in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` und den Cargo-Lockdateien konsistent auf `1.2.0` gesetzt.
 - Entwicklung und Tests finden lokal unter Fedora statt. Der Windows-Build wird über GitHub Actions erzeugt und als Workflow-Artefakt bereitgestellt; Tags `v*` erzeugen zusätzlich ein GitHub-Release. Siehe `BUILD_WINDOWS.md`.
 - Es verbleiben keine offenen fachlichen Fragen. Die fachlichen Regeln aus `BUSINESS_RULES.md` und die Abnahmefälle aus `TEST_PLAN.md` sind automatisiert abgedeckt.
 
@@ -20,6 +20,7 @@ Diese Unterlagen beschreiben die verbindliche Spezifikation einer offlinefähige
 6. `TEST_PLAN.md` – fachliche Tests und Abnahmekriterien
 7. `OPENCODE_PROMPTS.md` – Arbeitsanweisungen für die schrittweise Umsetzung
 8. `docs/WORKLOG_1.1.0.md` – Umsetzungsprotokoll der Version 1.1.0
+9. `docs/PLAN_1.2.0.md` – Umsetzungsstand und Prüfliste der Version 1.2.0
 
 ## Verbindliche Grundentscheidungen
 
@@ -48,7 +49,7 @@ Diese Unterlagen beschreiben die verbindliche Spezifikation einer offlinefähige
 - **Aktives Mitglied:** Ein Mitglied mit Status `active`. Es erscheint im Mitglieder-Raster neuer Spieltage und in der Werferauswahl.
 - **Archiviertes Mitglied:** Ein Mitglied mit Status `archived`. Es bleibt für die Historie erhalten und kann reaktiviert werden; es erscheint nicht mehr in der aktiven Mitgliederverwaltung.
 - **Gelöschtes Mitglied / historischer Werfer:** Ein endgültig gelöschtes Mitglied. Seine Highlights können mit `member_id = NULL` und dem damaligen Anzeigenamen erhalten bleiben.
-- **Beitragspflichtiges Mitglied:** Ein Mitglied, das für einen konkreten Spieltag im Snapshot der beitragspflichtigen Mitglieder enthalten ist.
+- **Beitragspflichtiges Mitglied:** Ein Mitglied, das für einen konkreten Spieltag im Snapshot der beitragspflichtigen Mitglieder enthalten ist. Die Beitragspflicht kann für genau diesen Spieltag in der Spieltagsansicht geändert werden.
 - **Beitrag / Soll:** Der rechnerisch geschuldete Betrag eines Mitglieds für ein Highlight, einen Spieltag oder die Saison.
 - **Highlight-Ereignis:** Ein konkretes, an einem Spieltag erfasstes Highlight mit Kategorie, Wert, aktuell zugeordneter Preisregel und einem oder zwei Werfern.
 - **Beibehaltener Preis:** Eine vorübergehende Momentaufnahme von Regelzuordnung und Preis an einem Highlight (`retained_*`). Sie hat Vorrang vor dem aktuellen Regelbestand und wird bei einer vollständigen Neuberechnung entfernt.

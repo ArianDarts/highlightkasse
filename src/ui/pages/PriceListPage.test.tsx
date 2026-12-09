@@ -128,6 +128,30 @@ describe("Preislisten-Seite", () => {
     expect(screen.queryByText("171–180")).not.toBeInTheDocument();
   });
 
+  it("behält die Tabellenstruktur der Bereichszelle bei", () => {
+    render(<Harness initial={baseSeason()} />);
+
+    const rangeText = screen.getByText("171–180");
+    const cell = rangeText.closest("td");
+    expect(cell).not.toBeNull();
+    expect(cell?.tagName).toBe("TD");
+    expect(cell?.classList.contains("table-primary")).toBe(false);
+    expect(rangeText).toHaveClass("table-primary");
+    expect(rangeText.tagName).toBe("SPAN");
+
+    // Alle übrigen Zellen der Zeile bleiben reguläre Tabellenzellen.
+    const row = cell?.closest("tr");
+    expect(row).not.toBeNull();
+    const cells = Array.from(row!.children);
+    expect(cells).toHaveLength(4);
+    expect(cells.every((child) => child.tagName === "TD")).toBe(true);
+    expect(screen.getByText("0,50 €").closest("td")).not.toBeNull();
+
+    // Die Korrektur betrifft ausschließlich das innere Element; keine
+    // Tabellenzelle trägt direkt die Klasse `table-primary`.
+    expect(document.querySelectorAll("td.table-primary")).toHaveLength(0);
+  });
+
   it("legt eine Regel mit deutschem Eurobetrag an", async () => {
     const user = userEvent.setup();
     render(<Harness initial={baseSeason()} />);

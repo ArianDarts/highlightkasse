@@ -4,11 +4,13 @@ import {
   tauriPdfExportAdapter,
   type PdfExportAdapter
 } from "../../application/pdfExport";
-import type {
-  MemberDeletionStrategy,
-  RuleDeletionStrategy,
-  Season
+import {
+  renameTeamProfile,
+  type MemberDeletionStrategy,
+  type RuleDeletionStrategy,
+  type Season
 } from "../../domain";
+import { Modal } from "../components/Modal";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { GameDaysPage } from "../pages/GameDaysPage";
 import { MembersPage } from "../pages/MembersPage";
@@ -39,18 +41,28 @@ interface AppShellProps {
   onCloseProfile: () => void | Promise<void>;
   /** Produktiv die native PDF-Ablage; für Tests austauschbar. */
   pdfExport?: PdfExportAdapter;
+  /**
+   * Wird nach einer erfolgreich gespeicherten Umbenennung aufgerufen, damit
+   * die Verlaufsliste den neuen Profilnamen übernehmen kann.
+   */
+  onProfileRenamed?: (
+    profileName: string,
+    seasonLabel: string | null
+  ) => void;
 }
 
 export function AppShell({
   session,
   onCloseProfile,
-  pdfExport = tauriPdfExportAdapter
+  pdfExport = tauriPdfExportAdapter,
+  onProfileRenamed
 }: AppShellProps) {
   const [page, setPage] = useState<PageId>("overview");
   const [season, setSeason] = useState<Season>(session.season);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [gameDayToOpen, setGameDayToOpen] = useState<number | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
 
   const applyUpdate = async (
     mutator: (current: Season) => Season
@@ -118,6 +130,16 @@ export function AppShell({
       setSaveError(describeError(error));
       throw error;
     }
+  };
+
+  const renameProfile = async (profileName: string): Promise<void> => {
+    const next = await applyUpdate((current) =>
+      renameTeamProfile(current, profileName)
+    );
+    onProfileRenamed?.(
+      next.profile.profileName,
+      next.profile.seasonLabel
+    );
   };
 
   const statusLabel =
@@ -190,7 +212,17 @@ export function AppShell({
       <div className="shell__main">
         <header className="topbar">
           <div className="topbar__identity">
-            <p className="topbar__profile">{season.profile.profileName}</p>
+            <div className="topbar__name-row">
+              <p className="topbar__profile">{season.profile.profileName}</p>
+              <button
+                type="button"
+                className="button button--ghost topbar__rename"
+                onClick={() => setRenameOpen(true)}
+                aria-label="Mannschaft umbenennen"
+              >
+                Umbenennen
+              </button>
+            </div>
             <p className="topbar__season">
               {season.profile.seasonLabel ?? "Keine Saisonbezeichnung"}
             </p>
@@ -245,6 +277,100 @@ export function AppShell({
           ) : null}
         </main>
       </div>
+
+      {renameOpen ? (
+        <RenameProfileDialog
+          currentName={season.profile.profileName}
+          onClose={() => setRenameOpen(false)}
+          onRename={renameProfile}
+        />
+      ) : null}
     </div>
+  );
+}
+
+interface RenameProfileDialogProps {
+  currentName: string;
+  onClose: () => void;
+  onRename: (profileName: string) => Promise<void>;
+}
+
+function RenameProfileDialog({
+  currentName,
+  onClose,
+  onRename
+}: RenameProfileDialogProps) {
+  const [profileName, setProfileName] = useState(currentName);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async () => {
+    if (submitting) {
+      return;
+    }
+
+    const trimmed = profileName.trim();
+    if (trimmed.length === 0) {
+      setError("Der Profilname ist Pflicht.");
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onRename(trimmed);
+      onClose();
+    } catch (caught) {
+      setError(describeError(caught));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Mannschaft umbenennen"
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            className="button button--ghost"
+            onClick={onClose}
+            disabled={submitting}
+          >
+            Abbrechen
+          </button>
+          <button
+            type="button"
+            className="button button--primary"
+            onClick={() => void handleSubmit()}
+            disabled={submitting}
+          >
+            Umbenennen
+          </button>
+        </>
+      }
+    >
+      <div className="form">
+        <label className="field">
+          Mannschaftsname
+          <input
+            value={profileName}
+            onChange={(event) => setProfileName(event.target.value)}
+            autoFocus
+          />
+        </label>
+        <p className="hint">
+          Der neue Name gilt für die gesamte Mannschaft. Saisonbezeichnung und
+          Speicherort der Datei bleiben unverändert.
+        </p>
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </Modal>
   );
 }

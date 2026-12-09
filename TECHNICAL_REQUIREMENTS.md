@@ -253,7 +253,7 @@ Entwicklung und Tests laufen lokal unter Fedora/Linux. Der Windows-Build läuft 
 
 Ein vollständiger Tauri-Build unter Fedora benötigt zusätzlich die Systembibliotheken (`webkit2gtk4.1-devel`, `gtk3-devel`, `libappindicator-gtk3-devel`, `librsvg2-devel`, `openssl-devel`). Fehlen sie, sind Frontend-, Domain- und Persistenzkern-Tests weiterhin vollständig ausführbar; maßgeblich für die Windows-Auslieferung ist der Actions-Build.
 
-## 12. Ausdrücklich nicht Bestandteil von Version 1.1.0
+## 12. Ausdrücklich nicht Bestandteil von Version 1.2.0
 
 - Zahlungsverwaltung
 - allgemeine Anwesenheitskontrolle

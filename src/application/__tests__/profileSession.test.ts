@@ -5,8 +5,10 @@ import {
   addPriceRule,
   addSingleHighlight,
   applyRuleDeletion,
+  calculateSeasonBilling,
   createSeason,
   createTeamProfile,
+  setGameDayMemberLiability,
   type Season
 } from "../../domain";
 import {
@@ -333,6 +335,38 @@ describe("ProfileSession", () => {
     expect(session.season).toBe(before);
     expect(gateway.season).toBe(before);
     expect(gateway.saved).toHaveLength(0);
+  });
+
+  it("speichert die Beitragspflicht eines Spieltag-Snapshots über die ProfileSession", async () => {
+    const gateway = new MemoryGateway();
+    const session = await ProfileSession.open(gateway, "/tmp/test.hkc");
+    const bob = session.season.gameDayMembers.find(
+      (snapshot) => snapshot.gameDayId === 1 && snapshot.memberId === 2
+    );
+    expect(bob?.isLiable).toBe(true);
+    expect(calculateSeasonBilling(session.season).totalCents).toBe(50);
+
+    const next = await session.update((season) =>
+      setGameDayMemberLiability(season, 1, 2, false)
+    );
+
+    expect(
+      next.gameDayMembers.find(
+        (snapshot) => snapshot.gameDayId === 1 && snapshot.memberId === 2
+      )?.isLiable
+    ).toBe(false);
+    expect(calculateSeasonBilling(next).totalCents).toBe(0);
+    expect(gateway.saved).toHaveLength(1);
+    expect(gateway.saved[0]).toBe(next);
+    expect(session.season).toBe(next);
+
+    const reloaded = await session.reload();
+    expect(
+      reloaded.gameDayMembers.find(
+        (snapshot) => snapshot.gameDayId === 1 && snapshot.memberId === 2
+      )?.isLiable
+    ).toBe(false);
+    expect(calculateSeasonBilling(reloaded).totalCents).toBe(0);
   });
 
   it("wechselt und schließt Profile über den Gateway", async () => {

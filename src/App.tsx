@@ -96,6 +96,22 @@ export default function App({
     });
   };
 
+  const handleProfileRenamed = (
+    profileName: string,
+    seasonLabel: string | null
+  ) => {
+    if (!session) {
+      return;
+    }
+    setRecentProfiles(
+      recentProfileStore.updateName(
+        session.info.path,
+        profileName,
+        seasonLabel
+      )
+    );
+  };
+
   const handleCloseProfile = async () => {
     if (!session) {
       return;
@@ -126,5 +142,11 @@ export default function App({
     );
   }
 
-  return <AppShell session={session} onCloseProfile={handleCloseProfile} />;
+  return (
+    <AppShell
+      session={session}
+      onCloseProfile={handleCloseProfile}
+      onProfileRenamed={handleProfileRenamed}
+    />
+  );
 }

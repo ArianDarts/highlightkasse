@@ -425,7 +425,9 @@ export function PriceListPage({
             <tbody>
               {rules.map((rule) => (
                 <tr key={rule.id}>
-                  <td className="table-primary">{formatRange(rule)}</td>
+                  <td>
+                    <span className="table-primary">{formatRange(rule)}</span>
+                  </td>
                   <td className="numeric">
                     {formatEuro(rule.pricePerPayerCents)}
                   </td>

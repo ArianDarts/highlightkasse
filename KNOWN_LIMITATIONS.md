@@ -1,4 +1,4 @@
-# Bekannte Einschränkungen – Version 1.1.0
+# Bekannte Einschränkungen – Version 1.2.0
 
 ## Auslieferung und Plattform
 
@@ -25,7 +25,7 @@
    warnen. Die Anwendung selbst ist davon nicht betroffen.
 
 5. **Keine automatischen Updates.**
-   Version 1.1.0 enthält keinen Updater. Neue Versionen werden als Installer
+   Version 1.2.0 enthält keinen Updater. Neue Versionen werden als Installer
    über GitHub Releases ausgeliefert.
 
 6. **WebView2 auf Windows 10.**
@@ -34,11 +34,12 @@
    der Laufzeit dennoch an Systemrichtlinien scheitern. Windows 11 bringt
    WebView2 regulär mit.
 
-7. **Technische Version noch 1.0.0.**
-   Die Dokumentation beschreibt den Funktionsstand 1.1.0. Die Versionsnummer
-   in `package.json`, `src-tauri/tauri.conf.json` und `src-tauri/Cargo.toml`
-   bleibt bis zur Freigabe bewusst auf `1.0.0`; Installer-Dateinamen tragen
-   daher bis zum Versionssprung `1.0.0`.
+7. **Rust-Persistenztests lokal nicht ausführbar.**
+   In der lokalen Fedora-Umgebung fehlt ein C-Compiler (`cc`). Die
+   Rust-Persistenztests brechen daher mit `error: linker 'cc' not found` ab.
+   Frontend-, Domain- und UI-Tests laufen vollständig; maßgeblich für die
+   Persistenzschicht sind die CI und die Windows-Toolchain. Es wird nicht
+   behauptet, dass die Rust-Tests lokal erfolgreich gelaufen sind.
 
 ## Bedienung
 

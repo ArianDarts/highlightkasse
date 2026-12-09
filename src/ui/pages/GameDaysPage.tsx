@@ -1,8 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
-  addDoubleShortleg,
   addGameDay,
-  addSingleHighlight,
+  addHighlights,
   calculateGameDayBilling,
   calculateHighlightStatistics,
   CATEGORIES,
@@ -17,6 +16,7 @@ import {
   previewNewHighlightRule,
   resolveHighlightPrice,
   setGameDayDoubleBillingMode,
+  setGameDayMemberLiability,
   updateDoubleHighlightThrowers,
   updateGameDay,
   updateHighlightValue,
@@ -83,6 +83,8 @@ interface HighlightFormValues {
   numericValue: number;
   /** `null` steht für einen historischen Werfer eines gelöschten Mitglieds. */
   throwerMemberIds: (number | null)[];
+  /** Anzahl eigenständiger Ereignisse; im Bearbeiten-Modus immer 1. */
+  count: number;
 }
 
 type DialogState =
@@ -113,6 +115,10 @@ function sortMembers(members: readonly Member[]): Member[] {
   return [...members].sort(
     (a, b) => a.displayName.localeCompare(b.displayName, "de") || a.id - b.id
   );
+}
+
+function liabilityKey(gameDayId: number, memberId: number): string {
+  return `${gameDayId}:${memberId}`;
 }
 
 function formatDelta(cents: number): string {
@@ -183,6 +189,10 @@ export function GameDaysPage({
   const [dialog, setDialog] = useState<DialogState>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [gridFilter, setGridFilter] = useState<GridFilter | null>(null);
+  const [pendingLiability, setPendingLiability] = useState<
+    Record<string, boolean>
+  >({});
+  const liabilityQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const gameDays = sortGameDays(season.gameDays);
   const selectedGameDay =
@@ -258,10 +268,13 @@ export function GameDaysPage({
         throw new Error("Bitte zwei unterschiedliche Werfer auswählen.");
       }
       await applyUpdate((current) =>
-        addDoubleShortleg(current, {
+        addHighlights(current, {
           gameDayId,
+          category: "shortleg",
+          eventType: "double",
           numericValue: values.numericValue,
-          throwerMemberIds: [firstThrower, secondThrower]
+          throwerMemberIds: [firstThrower, secondThrower],
+          count: values.count
         })
       );
     } else {
@@ -269,11 +282,13 @@ export function GameDaysPage({
         throw new Error("Bitte einen Werfer auswählen.");
       }
       await applyUpdate((current) =>
-        addSingleHighlight(current, {
+        addHighlights(current, {
           gameDayId,
           category: values.category,
+          eventType: "single",
           numericValue: values.numericValue,
-          throwerMemberId: firstThrower
+          throwerMemberIds: [firstThrower],
+          count: values.count
         })
       );
     }
@@ -369,6 +384,40 @@ export function GameDaysPage({
     });
   };
 
+  const handleLiabilityChange = (
+    gameDayId: number,
+    memberId: number,
+    isLiable: boolean
+  ) => {
+    const key = liabilityKey(gameDayId, memberId);
+    setActionError(null);
+    setPendingLiability((current) => ({ ...current, [key]: isLiable }));
+
+    // Änderungen werden nacheinander gespeichert. So kann eine schnelle
+    // Folge von Klicks keine bereits gespeicherte Änderung überschreiben.
+    const task = liabilityQueueRef.current.then(async () => {
+      try {
+        await applyUpdate((current) =>
+          setGameDayMemberLiability(
+            current,
+            gameDayId,
+            memberId,
+            isLiable
+          )
+        );
+      } catch (error) {
+        setActionError(describeError(error));
+      } finally {
+        setPendingLiability((current) => {
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
+    });
+    liabilityQueueRef.current = task;
+  };
+
   return (
     <section className="page" aria-labelledby="page-title">
       {selectedGameDay ? (
@@ -410,6 +459,14 @@ export function GameDaysPage({
           onDoubleBillingChange={(mode) =>
             handleDoubleBillingChange(selectedGameDay, mode)
           }
+          onLiabilityChange={(memberId, isLiable) =>
+            handleLiabilityChange(
+              selectedGameDay.id,
+              memberId,
+              isLiable
+            )
+          }
+          pendingLiability={pendingLiability}
           onOpenPriceList={onOpenPriceList}
         />
       ) : (
@@ -720,6 +777,8 @@ interface GameDayDetailViewProps {
   onEditHighlight: (highlightId: number) => void;
   onDeleteHighlight: (highlightId: number) => void;
   onDoubleBillingChange: (mode: DoubleBillingMode) => void;
+  onLiabilityChange: (memberId: number, isLiable: boolean) => void;
+  pendingLiability: Readonly<Record<string, boolean>>;
   onOpenPriceList?: () => void;
 }
 
@@ -735,6 +794,8 @@ function GameDayDetailView({
   onEditHighlight,
   onDeleteHighlight,
   onDoubleBillingChange,
+  onLiabilityChange,
+  pendingLiability,
   onOpenPriceList
 }: GameDayDetailViewProps) {
   const billing = calculateGameDayBilling(
@@ -1363,6 +1424,54 @@ function GameDayDetailView({
           </p>
         ) : null}
       </section>
+
+      <section className="panel" aria-labelledby="liability-title">
+        <div className="panel__header">
+          <div>
+            <h2 id="liability-title">Beitragspflicht an diesem Spieltag</h2>
+            <p className="muted">
+              Gilt ausschließlich für diesen Spieltag. Nicht beitragspflichtige
+              Mitglieder zahlen keinen Beitrag, können aber weiterhin als
+              Werfer Highlights erzielen.
+            </p>
+          </div>
+        </div>
+
+        {billingRows.length === 0 ? (
+          <p className="muted">
+            Dieser Spieltag enthält keine Mitglieder-Snapshots.
+          </p>
+        ) : (
+          <ul className="checkbox-list">
+            {billingRows.map((row) => {
+              const key = liabilityKey(gameDay.id, row.memberId);
+              const pending = pendingLiability[key];
+              return (
+                <li key={row.memberId}>
+                  <label className="checkbox-field">
+                    <input
+                      type="checkbox"
+                      checked={pending ?? row.liable}
+                      disabled={pending !== undefined}
+                      onChange={(event) =>
+                        onLiabilityChange(row.memberId, event.target.checked)
+                      }
+                    />
+                    <span>
+                      <span className="table-primary">{row.name}</span>
+                      {row.archived ? (
+                        <span className="table-subtext">
+                          ehemaliges Mitglied
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </>
   );
 }
@@ -1682,6 +1791,7 @@ function HighlightFormDialog({
         : String(event.throwers[1].memberId)
       : ""
   );
+  const [countInput, setCountInput] = useState("1");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -1716,6 +1826,9 @@ function HighlightFormDialog({
     Number.isInteger(parsedValue) &&
     parsedValue >= 0;
 
+  const parsedCount = Number(countInput);
+  const countValid = Number.isInteger(parsedCount) && parsedCount >= 1;
+
   let rulePreview: HighlightRulePreview | null = null;
   let previewError: string | null = null;
   if (valueValid) {
@@ -1745,6 +1858,11 @@ function HighlightFormDialog({
       setError(
         "Der Highlight-Wert muss eine nicht negative ganze Zahl sein."
       );
+      return;
+    }
+
+    if (mode === "add" && !countValid) {
+      setError("Die Anzahl muss eine positive ganze Zahl sein.");
       return;
     }
 
@@ -1791,7 +1909,8 @@ function HighlightFormDialog({
         category,
         eventType: effectiveEventType,
         numericValue: parsedValue,
-        throwerMemberIds: throwerIds
+        throwerMemberIds: throwerIds,
+        count: mode === "add" ? parsedCount : 1
       });
     } catch (caught) {
       setError(describeError(caught));
@@ -1831,7 +1950,7 @@ function HighlightFormDialog({
         </>
       }
     >
-      <form id="highlight-form" className="form" onSubmit={handleSubmit}>
+      <form id="highlight-form" className="form" onSubmit={handleSubmit} noValidate>
         {mode === "add" ? (
           <label className="field">
             <span>
@@ -2023,6 +2142,27 @@ function HighlightFormDialog({
           Mitglieder, die erst nach dem Anlegen des Spieltags angelegt wurden,
           sind ebenfalls wählbar. Der Werfername wird historisch gespeichert.
         </p>
+
+        {mode === "add" ? (
+          <>
+            <label className="field">
+              <span>Anzahl</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                value={countInput}
+                onChange={(event) => setCountInput(event.target.value)}
+              />
+            </label>
+            <p className="hint">
+              Bei mehr als 1 werden entsprechend viele eigenständige Ereignisse
+              angelegt. Bei Doppel-Shortlegs entstehen mehrere eigenständige
+              Ereignisse mit denselben Werfern.
+            </p>
+          </>
+        ) : null}
 
         {error ? (
           <p className="form-error" role="alert">

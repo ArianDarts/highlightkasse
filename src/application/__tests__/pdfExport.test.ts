@@ -3,12 +3,14 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
 import {
   addGameDay,
+  addHighlights,
   addMember,
   addPriceRule,
   addSingleHighlight,
   createSeason,
   createTeamProfile,
   DomainError,
+  setGameDayMemberLiability,
   type Season
 } from "../../domain";
 import {
@@ -250,6 +252,33 @@ describe("PDF-Exporte (§9 TEST_PLAN)", () => {
       expect(rendered.text).toContain("Spieltage");
       expect(rendered.text).toContain("Spieltag 1");
       expect(rendered.text).toContain("Es wurden noch keine Highlights erfasst.");
+    },
+    30000
+  );
+
+  it(
+    "zeigt Batch-Doppel-Shortlegs und die Beitragspflicht im Spieltagsbericht",
+    async () => {
+      let season = addStandardRules(makeSeason());
+      const gameDayId = season.gameDays[0].id;
+      const hannes = memberIdByName(season, "Hannes");
+      const maurice = memberIdByName(season, "Maurice");
+      season = setGameDayMemberLiability(season, gameDayId, hannes, false);
+      season = addHighlights(season, {
+        gameDayId,
+        category: "shortleg",
+        eventType: "double",
+        numericValue: 20,
+        throwerMemberIds: [hannes, maurice],
+        count: 2
+      });
+
+      const rendered = await renderReport(season, "game-day", { gameDayId });
+
+      expect(rendered.text).toContain("nicht beitragspflichtig");
+      expect(rendered.text).toContain("Hannes");
+      expect(rendered.text).toContain("Maurice");
+      expect(rendered.text.match(/Hannes & Maurice/g)).toHaveLength(2);
     },
     30000
   );

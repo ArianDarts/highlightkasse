@@ -720,9 +720,25 @@ code {
   border-bottom: 1px solid var(--border);
 }
 
+.topbar__identity {
+  display: grid;
+  gap: 2px;
+}
+
+.topbar__name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .topbar__profile {
   font-weight: 650;
   font-size: 0.94rem;
+}
+
+.topbar__rename {
+  padding: 4px 8px;
+  font-size: 0.76rem;
 }
 
 .topbar__season {
@@ -1045,6 +1061,31 @@ code {
   width: 17px;
   height: 17px;
   accent-color: var(--accent);
+}
+
+.checkbox-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkbox-list li {
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.checkbox-list .checkbox-field {
+  align-items: flex-start;
+  font-weight: 500;
+}
+
+.checkbox-list .checkbox-field input {
+  margin-top: 2px;
 }
 
 .radio-list {
